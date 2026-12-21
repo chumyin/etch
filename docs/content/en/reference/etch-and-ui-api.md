@@ -285,7 +285,7 @@ title = "Critical UI invariants"
 | `Size` / `Track` | `Px`/`Pct`/`Flex`/`Auto`/`Hug`/`Fill` | Layout dimensions and Grid track sizing. |
 | `OnWindowShortcut` | `func(*Ctx, input.Key, input.Modifiers, func(), ...ShortcutOpts)` | Scope-bound shortcut; suppressed in text inputs unless `AllowInTextInput`. |
 | `Node.Animate` / `Node.Interactive` / `Node.Bind` | L1 GPU motion and interactive leases | Implicit visual + FLIP animation (`Anim`), Hover/Press/Focus leases (`Interactive`), and continuous `Channel` channel bindings. |
-| `Spring` / `Transition` / `Tween` / `AnimateValue` | motion channel and layout drivers | L1 `ChannelBank` `Channel` tracks (zero rebuilds) and scope-rebuilding layout springs (`AnimateValue`). |
+| `Spring` / `Transition` / `Tween` / `Channel.Observe` | motion channel drivers & L1→L2 bridge | L1 `ChannelBank` `Channel` tracks (zero rebuilds) plus opt-in `Channel.Observe(c)` scope subscription for layout/text/Draw leaves. |
 | `ScrollState` | zero-value embeddable scroll controller | Embed directly or retain via `ui.Use[ui.ScrollState](c)` for `Node.Scroll`. |
 | `Root.Dev()` | `func() DevRoot` | Live node snapshots, picking, `FocusKey`, parity audits, and diagnostics. |
 
@@ -357,10 +357,10 @@ Binds an `input.TextInputClient` (e.g., `kit/edit.TextBuffer`) to the OS IME pro
 
 ::param-field
 +++
-name = "ShaderOpts.Uniforms / Tex0..Tex3"
-type = "[3][4]float32 / gpu.TextureHandle"
+name = "ShaderOpts.Uniforms / UniformChannels / Tex0..Tex3"
+type = "[3][4]float32 / [3][4]Channel / gpu.TextureHandle"
 +++
-Up to 3 `vec4` uniform rows and 4 external texture bindings passed to `ui.Shader` / `Canvas.DrawShader`.
+Up to 3 `vec4` static uniform rows, optional per-slot L1 `Channel` overrides (`UniformChannels`, zero L2 rebuilds), and 4 external texture bindings passed to `ui.Shader` / `Canvas.DrawShader`.
 ::
 
 ::param-field
@@ -594,7 +594,7 @@ func Transparent() Color // explicit zero-alpha clear; zero Color{} = unset/inhe
 func RGBA(r, g, b, a float32) Color; func PremulRGBA(r, g, b, a float32) Color
 func Hex(rgb uint32) Color; func HexA(rgba uint32) Color; func ParseHex(s string) (Color, bool)
 func DisplayP3(r, g, b, a float32) Color; func Oklch(l, c, h, a float32) Color
-func Mix(c *Ctx, a, b Color, t Channel, spaceOpt ...MixSpace) Color
+func Mix(c *Ctx, a, b Color, t Channel, spaceOpt ...MixSpace) Color // L1 color bind for Bg, Fg, and Border.Color
 // Color methods: IsZero() bool; Space() ColorSpace; RGBA() (r, g, b, a float32); Premul() [4]float32;
 // Mix(other Color, t float32, space ...MixSpace) Color; WithAlpha(float32) Color; ScaleAlpha(float32) Color
 
@@ -754,7 +754,8 @@ type TextureOpts struct { Fit ImageFit; Tint Color; Radius, Width, Height float3
 type SVGOpts struct { Width, Height float32; CurrentColor, Tint Color; StrokeWidth float32; Dark bool; Fit svg.FitMode; Alt, TestID string } // inherits ui.EnvFg() & .Fg(); supports Interactive.Fg / Animate Fg / Mix
 type ShaderOpts struct {
 	Width, Height, Radius, BackdropBlur float32; Radii [4]float32
-	Tint Color; Uniforms [3][4]float32; Tex0, Tex1, Tex2, Tex3 gpu.TextureHandle; FilterNearest bool; Alt string
+	Tint Color; Uniforms [3][4]float32; UniformChannels [3][4]Channel
+	Tex0, Tex1, Tex2, Tex3 gpu.TextureHandle; FilterNearest bool; Alt string
 }
 
 // Node Drawing methods: Draw(func(*Canvas, geom.RectF)), DrawOver(func(*Canvas, geom.RectF))
@@ -786,15 +787,21 @@ type SpringSpec = motion.SpringSpec; type TransitionSpec = motion.TransitionSpec
 func SpringSnappy() SpringSpec; func SpringBouncy() SpringSpec; func SpringCritical() SpringSpec; func SpringGentle() SpringSpec
 func TransitionDefault() TransitionSpec; func TransitionInstant() TransitionSpec
 
+type AnimProp uint16
+// AnimPos, AnimSize, AnimBg, AnimFg, AnimBorder, AnimOpacity, AnimRadius,
+// AnimTranslate, AnimScale, AnimRotate, AnimColors (AnimBg|AnimFg|AnimBorder),
+// AnimTransform (AnimTranslate|AnimScale|AnimRotate), AnimVisual, AnimAll.
+
 type Anim struct {
 	Spring     SpringSpec
 	Transition *TransitionSpec
-	Key        uint64 // optional explicit identity; defaults to node's NodeKey
-	Layout     bool   // animate position (FLIP)
-	Size       bool   // animate size (FLIP)
+	Key        uint64   // optional explicit identity; defaults to node's NodeKey
+	Props      AnimProp // selective property mask; zero defaults to AnimVisual
+	Layout     bool     // animate position (FLIP; ORs AnimPos)
+	Size       bool     // animate size (FLIP; ORs AnimSize)
 }
 
-type Channel struct { /* unexported */ }
+type Channel struct { /* unexported; 12-byte pointer-free comparable value */ }
 func ConstChannel(v float32) Channel
 func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Channel
 func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Channel
@@ -802,8 +809,8 @@ func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKe
 func Div(c *Ctx, a, b Channel) Channel; func Recip(c *Ctx, f Channel) Channel
 func Lerp(c *Ctx, a, b float32, t Channel) Channel
 func OnSettle(c *Ctx, f Channel, fn func())
-// Channel methods: Add(c, d), Mul(c, k), Div(c, d), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Active(c) bool, Value() float32
-func AnimateValue(c *Ctx, target float32, spec SpringSpec, from ...float32) float32
+// Channel methods: Add(c, d), Mul(c, k), Div(c, d), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax),
+//   Smoothstep(c, e0, e1), Active(c) bool, Value() float32, Observe(c *Ctx) float32
 
 type PresenceSpec struct {
 	Enter, Exit                     SpringSpec

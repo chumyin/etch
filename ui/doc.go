@@ -21,11 +21,13 @@
 //     Memo[P comparable](c, props, fn) memoizes subtrees when props and inner State/Env/Focus are unchanged.
 //   - Environment cascade: NewEnvKey, Provide, EnvKey.Get (built-in EnvDisabled(), EnvTextStyle(), EnvFg(),
 //     WithTextStyle); c.Env(), c.TextScale(), c.HighContrast(), and c.EffectiveDir() auto-subscribe child scopes.
-//   - GPU-bound zero-rebuild motion: Spring(c, target, spec, from...), Transition(c, target, spec, from...), Presence,
-//     Animate, and h.Bind().Opacity / Radius / BorderWidth / BorderOpacity / TranslateX / TranslateY /
+//   - GPU-bound zero-rebuild motion: Spring(c, target, spec, from...), Transition(c, target, spec, from...), Tween,
+//     Presence, Animate (with optional selective AnimProp mask), Interactive, Border{Color: Mix(...)},
+//     ShaderOpts.UniformChannels, and h.Bind().Opacity / Radius / BorderWidth / BorderOpacity / TranslateX / TranslateY /
 //     Scale / ScaleX / ScaleY / Rotate / Width / Height drive L1 tracks directly on the GPU without Go rebuilds.
-//   - Scope-rebuilding layout motion: AnimateValue(c, target, spec, from...) rebuilds the calling Scope per tick so animated
-//     values can drive layout geometry (width, height, padding) when GPU transform bindings are insufficient.
+//   - Explicit L1->L2 bridge: Channel.Observe(c) subscribes only the calling Scope to live channel values (mirroring
+//     State.Get alongside Channel.Value() / State.Peek) with zero idle wakeups once settled; confine to a tiny ui.Scope
+//     when Go-side layout reflow, formatted text, or procedural Canvas.Draw requires per-tick Go values.
 //
 // Lifetimes:
 //   - Node, Channel, and Color are build-pass values backed by per-frame scratch arenas — do not store reactive Nodes/Channels/Colors across frames

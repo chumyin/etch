@@ -20,7 +20,7 @@ Build **Folio**, a pure-Go multi-pane Notes app :badge[CGO_ENABLED=0]{variant="a
 | **Step 5** | [Headless Deterministic Tests (`ui/uitest`)](#step-5-headless-deterministic-tests-with-uiuitest) | `notes/view_test.go` | `uitest.NewTestRoot`, `ClickTestID`, `TypeInto`, `Settle`, `AssertNoDevWarnings`, `AssertAuditParity` |
 | **Step 6** | [Bundle and Package for Release](#step-6-bundle-and-package-for-release) | `dist/` | `go tool etch build --bundle`, `go tool etch package` |
 | **Step 7** :badge[Optional]{variant="info"} | [Compiled `i18n` Localization Catalogs](#step-7-optional-compiled-i18n-localization-catalogs) | `locales/*.json` | `go tool etch i18n gen`, `go tool etch i18n check --strict`, `sys/locale` |
-| **Step 8** :badge[Optional]{variant="info"} | [Custom `.etch.wgsl` AOT Shader](#step-8-optional-custom-etchwgsl-aot-shader-with-typed-params) | `shaders/paper_glow.etch.wgsl`, `shaders/doc.go` | `go tool etch shaders`, `ui.Shader`, `ui.AnimateValue`, typed `Params` |
+| **Step 8** :badge[Optional]{variant="info"} | [Custom `.etch.wgsl` AOT Shader](#step-8-optional-custom-etchwgsl-aot-shader-with-typed-params) | `shaders/paper_glow.etch.wgsl`, `shaders/doc.go` | `go tool etch shaders`, `ui.Shader`, `UniformChannels`, typed `Params` |
 
 ## Step 1: Project Layout and `etch.json`
 
@@ -1031,10 +1031,10 @@ Wrap the editor header `ui.Row` inside `notes/view.go` (`renderEditor`) in a `ui
 ```go [notes/view.go]
 // Inside ui.Key(c, note.ID, func() { ... }) in renderEditor:
 pinned := note.Pinned.Get(c)
-// AnimateValue drives the enclosing scope per tick so custom shader uniforms
-// animate smoothly; use ui.Spring + h.Bind() (like pinScale below) when driving
-// transforms/opacity directly on the compositor without scope rebuilds.
-pinPhase := ui.AnimateValue(c, boolToFloat(pinned), ui.SpringGentle())
+// Both channels run 100% in L1 ChannelBank with zero L2 scope rebuilds:
+// pinPhase binds straight into shader uniform slot [1][1] (Params.phase),
+// while pinScale binds onto the pin icon via h.Bind().Scale(pinScale).
+pinPhase := ui.Spring(c, boolToFloat(pinned), ui.SpringGentle())
 pinScale := ui.Spring(c, 0.9+0.15*boolToFloat(pinned), ui.SpringBouncy())
 
 // Replace the plain header ui.Row with a ZStack holding ui.Shader + ui.Row:
@@ -1043,8 +1043,9 @@ ui.ZStack(c).W(ui.Fill).H(ui.Px(56)).Clip(ui.ClipRect).Body(func() {
 		Uniforms: shaders.PaperGlowParams{
 			Accent:    th.accent.Premul(),
 			Intensity: 0.35,
-			Phase:     pinPhase,
 		}.Uniforms(),
+		// Params packs accent ([0][0..3]), intensity ([1][0]), phase ([1][1]).
+		UniformChannels: [3][4]ui.Channel{1: {1: pinPhase}},
 	}).Fill()
 
 	ui.Row(c).Fill().PadXY(20, 10).Cross(ui.AlignCenter).Gap(10).Body(func() {

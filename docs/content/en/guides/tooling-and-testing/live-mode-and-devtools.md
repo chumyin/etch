@@ -117,7 +117,7 @@ Edits merge and push via `token apply <json>` in milliseconds with zero rebuilds
 
 ## Live Status Pill and Reload Diff
 
-Process A draws a draggable **Live Status Pill** in the host compositor overlay (never alters app layout): **Live** (emerald), **Building…** with timer (amber), **Synced** with duration (ice blue), or alert accent (coral) on jank/`DevWarning`. Click the badge to toggle DevTools.
+Process A draws a draggable **Live Status Pill** in the host compositor overlay (never alters app layout): **Live** (emerald), **Building…** with timer (amber), **Synced** with duration (ice blue), plus live **`Jank N`** and amber **`Warn N`** badges whenever frame-budget outliers or runtime `DevWarning`s occur. Click the pill to toggle DevTools, or click the **`Warn N`** badge in the Workbench header / `Perf` subbar to jump straight to the Warnings section (`Ctrl` tab; also shown inline in the `Perf` timeline view when active).
 
 With `--live-diff` (or :kbd[f]), Process A FNV-64 hashes `GPUScene` primitives across reloads, classifies **`added`** / **`modified`** / **`removed`**, merges boxes within 10 DIP (capped at 16), and flashes them for **1.8s**.
 
@@ -194,6 +194,8 @@ Enabled automatically in `etch dev --live` and `ui/uitest` (or via `dv.SetDiagno
 | `duplicate_use_key` | Duplicate `ui.Use` key under one parent in a scope | Pass distinct `ui.Key(...)` or wrap in `ui.For` / `ui.Scope`. |
 | `hook_type_mismatch` | Conditional `ui.Use` / `ui.UseState` / `ui.Task` shifted a positional slot onto another type | Keep retained slots unconditional (or bundle into one `ui.Use[T](c)` struct) or guard branches with `ui.Key(...)`. |
 | `duplicate_key` | Duplicate sibling `ui.NodeKey` under one parent | Use unique stable keys in `ui.For` / `ui.Key`. |
+| `l2_anim_heavy_scope` | Observed `Channel.Observe(c)` rebuilt root scope (`> 20` nodes) or heavy child scope (`> 32` nodes, or `> 20` nodes & `> 500 µs`) for `≥ 3` consecutive animated frames | Bind visuals in L1 (`Bind()`, `ui.Mix`, `ShaderOpts.UniformChannels`, `Animate`); confine unavoidable `Channel.Observe(c)` to a tiny leaf `ui.Scope` (`≤ 20` nodes). |
+| `frequent_root_rebuild` | Root scope (`> 32` nodes) rebuilt `≥ 10` times in `250 ms` without input or resize (e.g. `State.Set` / `WakeAfter` frame loop) | Move animations to L1 channels and isolate dynamic updates in narrow `ui.Scope` / `ui.Memo` boundaries. |
 
 ## Appendix: `ETCHFRM2` Wire Format
 

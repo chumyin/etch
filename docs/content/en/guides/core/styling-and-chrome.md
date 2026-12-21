@@ -82,7 +82,7 @@ Uniform stroke width in DIPs.
 Per-side `[Top, Right, Bottom, Left]` overrides when non-zero.
 ::
 ::param-field{name="Color" type="ui.Color"}
-Solid stroke color.
+Solid stroke color. Supports reactive `ui.Mix(c, from, to, t)` colors (via `Border{Color: ui.Mix(...)}`, `ui.Stroke(w, ui.Mix(...))`, and `ui.StrokeSides(..., ui.Mix(...))`), interpolating in `MixOklab` / `MixSRGB` directly in L1 with zero L2 rebuilds while composing cleanly with `Bind().BorderOpacity(...)`, `Node.Interactive` (`Visual.Border`), and `Node.Animate`.
 ::
 ::param-field{name="Brush" type="ui.Brush"}
 Gradient stroke (overrides `Color` when active).

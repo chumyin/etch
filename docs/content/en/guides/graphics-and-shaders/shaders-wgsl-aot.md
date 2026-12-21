@@ -96,23 +96,31 @@ entries = [
 package main
 
 import (
+	"time"
+
 	"myapp/fx"
+	"ekesti.dev/etch/motion"
 	"ekesti.dev/etch/ui"
 )
 
-func HeroBadge(c *ui.Ctx, elapsedSec float32) ui.Node {
+func HeroBadge(c *ui.Ctx, active bool) ui.Node {
+	phase := ui.Tween(c, active, 0, 1, motion.TweenSpec{
+		Duration: 2400 * time.Millisecond,
+		Repeat:   -1,
+		Cadence:  motion.CadenceAmbient,
+	}, 0)
 	params := fx.BrandGlowParams{
-		Time:      elapsedSec,
 		Intensity: 1.0,
 		Accent:    [4]float32{0.35, 0.55, 1.0, 0.9},
 	}
 
 	return ui.Shader(c, fx.BrandGlow, ui.ShaderOpts{
-		Width:    240,
-		Height:   96,
-		Radius:   16,
-		Uniforms: params.Uniforms(),
-		Alt:      "Animated brand glow",
+		Width:           240,
+		Height:          96,
+		Radius:          16,
+		Uniforms:        params.Uniforms(),
+		UniformChannels: [3][4]ui.Channel{0: {0: phase}}, // drives Params.time in L1 (0 rebuilds)
+		Alt:             "Animated brand glow",
 	})
 }
 ```
@@ -270,6 +278,10 @@ Passed as premultiplied `frag.color`.
 
 ::param-field{name="Uniforms" type="[3][4]float32" default="zero"}
 Inline 48-byte uniform bank (`params.Uniforms()`).
+::
+
+::param-field{name="UniformChannels" type="[3][4]ui.Channel" default="zero"}
+Optional L1 [`ui.Channel`](../motion/motion.md) overrides mirroring `Uniforms` (`row*4 + col`, slots `0..11`). Zero `ui.Channel{}` entries keep the static `Uniforms[row][col]` value; active channels patch the GPU uniform slot directly in L1 `ChannelBank` at display refresh rate with **zero L2 rebuilds and zero allocations** (supported by both `ui.Shader` and `Canvas.DrawShader`).
 ::
 
 ::param-field{name="Tex0..Tex3" type="gpu.TextureHandle" default="invalid"}

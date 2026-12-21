@@ -1,7 +1,7 @@
 +++
 title = "Troubleshooting and FAQ"
 nav_title = "Troubleshooting"
-description = "Fast root-cause diagnoses and fixes for Etch scroll containers, 0px or overflowing boxes, stale UI updates, state resets, blank windows, and all 6 runtime DevWarning codes."
+description = "Fast root-cause diagnoses and fixes for Etch scroll containers, 0px or overflowing boxes, stale UI updates, state resets, blank windows, and all 8 runtime DevWarning codes."
 badge = "FAQ"
 +++
 
@@ -144,4 +144,12 @@ Positional `Use` / `UseState` / `Task` slot received a different Go type than th
 
 ::param-field{name="duplicate_key" type="ui/reconcile.go"}
 Two siblings under the same parent shared the same `ui.Key` / `ui.For` key. Return unique sibling keys.
+::
+
+::param-field{name="l2_anim_heavy_scope" type="ui/dev_diag.go"}
+An observed `Channel.Observe(c)` rebuilt the root scope (`> 20` nodes) or a heavy child scope (`> 32` nodes, or `> 20` nodes taking `> 500 µs`) for `≥ 3` consecutive animated frames. Drive visuals in L1 (`Node.Bind()`, `ui.Mix`, `ShaderOpts.UniformChannels`, `Node.Animate`), and confine any unavoidable `Channel.Observe(c)` (layout reflow, formatted text, or procedural `Canvas.Draw`) to a tiny leaf `ui.Scope` (`≤ 20` nodes).
+::
+
+::param-field{name="frequent_root_rebuild" type="ui/dev_diag.go"}
+The root scope (`> 32` nodes) rebuilt `≥ 10` times within `250 ms` without input or resize (commonly caused by `State.Set` inside `WakeAfter` or tick loops). Move animations to L1 channels and isolate live state reads inside narrow `ui.Scope` / `ui.Memo` boundaries.
 ::

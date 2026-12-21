@@ -97,7 +97,7 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
 | :--- | :--- | :--- |
 | `sessions` | `sessions` | List discovered dev/probe sessions (PID, mode, app, CWD, socket). |
 | `ping` | `ping` | Check control server connectivity. |
-| `status` | `status` | Probe mask, overlay, epoch, frames, wakeups, root rebuilds, jank, trigger/capture state, GPU/runtime stats. |
+| `status` | `status` | Probe mask, overlay, epoch, frames, wakeups, root rebuilds, jank, `warnings_count` / `warning_codes` / `top_warning`, trigger/capture state, GPU/runtime stats. |
 | `diag` | `diag` | One-shot bundle combining `status`, `env`, `l1`, `audit`, and `jank bundle`. |
 | `windows` | `windows` · `windows resize <w> <h> [id]` | List open windows or resize target window in DIPs. |
 | `capabilities` | `capabilities` | Report endpoint features (`live_host`, `attached_panel`, `frame_capture`, `explain_pixel`, `state_vault`, `screenshot`, `chain`, `rules`) and commands. |
@@ -173,7 +173,8 @@ Feed recorded JSON into `go tool etch trace export` (Perfetto), `go tool etch tr
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
-| `summary` | `summary [reset]` | P50/P95/max totals and per-phase breakdown; `reset` clears accumulators. |
+| `perf` | `perf [reset]` | Performance summary (P50/P95/max totals, per-phase breakdown) plus `warnings_count`, `warning_codes`, and `top_warning` (alias of `summary`). |
+| `summary` | `summary [reset]` | P50/P95/max totals, per-phase breakdown, and `warnings_count` / `warning_codes` / `top_warning`; `reset` clears accumulators. |
 | `frames` | `frames [sinceSeq] [--limit N]` | Recent `FrameRecord` entries (default ring: 256). |
 | `jank` | `jank [sinceSeq] [--limit N]` · `jank bundle [limit]` | Sticky jank outliers (cap 32) or correlated `JankBundleResult` with phases, wake, scopes, blurs, GC, and host timings. |
 | `buckets` | `buckets [sinceSec] [--limit N]` | Per-second aggregated telemetry buckets. |

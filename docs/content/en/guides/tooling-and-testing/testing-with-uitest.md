@@ -367,6 +367,8 @@ Diagnostics default to **on** in `uitest` (disable via `TestRootOpts.DisableDiag
 | `duplicate_use_key` | Duplicate `ui.Use` key under one parent in a scope | Assign distinct `ui.Key(...)` or wrap in `ui.For` / `ui.Scope`. |
 | `hook_type_mismatch` | Conditional `ui.Use` / `ui.UseState` / `ui.Task` shifted a positional slot onto another type | Keep retained slots unconditional (or bundle into one `ui.Use[T](c)` struct) or isolate with `ui.Key(...)`. |
 | `duplicate_key` | Duplicate sibling `ui.NodeKey` under one parent | Use unique stable keys in `ui.For` / `ui.Key`. |
+| `l2_anim_heavy_scope` | `Channel.Observe(c)` rebuilt root scope (`> 20` nodes) or heavy child scope (`> 32` nodes, or `> 20` nodes & `> 500 µs`) for `≥ 3` consecutive animated frames | Bind visuals in L1 (`Bind()`, `ui.Mix`, `ShaderOpts.UniformChannels`, `Animate`); isolate unavoidable `Channel.Observe(c)` in a tiny leaf `ui.Scope` (`≤ 20` nodes). |
+| `frequent_root_rebuild` | Root scope (`> 32` nodes) rebuilt `≥ 10` times within `250 ms` without input or resize | Move animations to L1 channels and wrap reactive regions in `ui.Scope` / `ui.Memo`. |
 
 ## CI Checklist
 

@@ -61,4 +61,5 @@ func TestShaderStudioSoftwareRenderAndControls(t *testing.T) {
 	if m.PointerX.Peek() != 0.5 {
 		t.Fatalf("PointerX after reset = %v, want 0.5", m.PointerX.Peek())
 	}
+	tv.AssertNoDevWarnings(t)
 }

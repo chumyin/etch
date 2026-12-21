@@ -184,7 +184,7 @@ ui.Presence(c, isOpen, ui.PresenceSpec{
 func (n Node) Animate(a Anim) Node
 ```
 
-On each commit, `ChannelBank` snapshots previous vs. current committed properties for nodes carrying `.Animate(...)` keyed by `Anim.Key` (defaulting to the node's `ui.Key`). Any changed visual property (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) spawns or retargets a pointer-free L1 `propLease` (preserving velocity on interruption) with zero idle channels at rest.
+On each commit, `ChannelBank` snapshots previous vs. current committed properties for nodes carrying `.Animate(...)` keyed by `Anim.Key` (defaulting to the node's `ui.Key`). Any changed property included in `Anim.Props` (defaulting to `ui.AnimVisual`: `Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) spawns or retargets a pointer-free L1 `propLease` (preserving velocity on interruption) with zero idle channels at rest.
 
 When `Layout: true` and/or `Size: true`, L1 also tracks parent-relative bounds `(X, Y, W, H)`. When a sibling shifts by `> 0.5` DIP under the same parent, L1 computes the inverse delta `(dx, dy, dw, dh) = prev - curr` and plays up to four pointer-free FLIP springs (or transitions) decaying back to `0`.
 
@@ -249,7 +249,7 @@ name = "Layout"
 type = 'bool'
 default = "false"
 +++
-Animates parent-relative X/Y position deltas (FLIP). Visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) always animate implicitly regardless of `Layout`/`Size`.
+Animates parent-relative X/Y position deltas (FLIP; ORs `ui.AnimPos` into `Props`).
 ::
 
 ::param-field
@@ -258,7 +258,24 @@ name = "Size"
 type = 'bool'
 default = "false"
 +++
-Animates W/H size deltas (FLIP), interpolating background, border, and clip rect. Set both `Layout: true, Size: true` for full 2D position + size FLIP.
+Animates W/H size deltas (FLIP; ORs `ui.AnimSize` into `Props`), interpolating background, border, and clip rect. Set both `Layout: true, Size: true` for full 2D position + size FLIP.
+::
+
+::param-field
++++
+name = "Props"
+type = 'ui.AnimProp'
+default = "0 (ui.AnimVisual)"
++++
+Selective property bitmask (`uint16`) controlling which properties `.Animate(...)` tracks. Zero value defaults to `ui.AnimVisual` (`AnimBg | AnimFg | AnimBorder | AnimOpacity | AnimRadius | AnimTranslate | AnimScale | AnimRotate`). Combine individual flags (`AnimPos`, `AnimSize`, `AnimBg`, `AnimFg`, `AnimBorder`, `AnimOpacity`, `AnimRadius`, `AnimTranslate`, `AnimScale`, `AnimRotate`) or presets (`AnimColors`, `AnimTransform`, `AnimVisual`, `AnimAll`) so implicit color/border transitions never hijack scroll-linked transforms:
+
+```go [selective_anim.go]
+// Animate only background and border color; leave scroll-bound TranslateY untouched.
+card.Animate(ui.Anim{
+	Props:  ui.AnimBg | ui.AnimBorder,
+	Spring: ui.SpringSnappy(),
+})
+```
 ::
 
 ```go [task_list.go]

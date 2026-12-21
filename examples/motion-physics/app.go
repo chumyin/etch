@@ -344,6 +344,7 @@ func Root(c *ui.Ctx, m *Model) {
 										ui.ColorStop(0, ui.Hex(0x6366F1)),
 										ui.ColorStop(1, ui.Hex(0xEC4899)),
 									)).
+									Border(ui.Stroke(2, ui.Mix(c, p.border, ui.Hex(0xF8FAFC), springProgress))).
 									Shadow(ui.Shadow{OffsetY: 6, Blur: 16, Color: ui.HexA(0x4F46E544)}).
 									TestID("preview-card").
 									Body(func() {

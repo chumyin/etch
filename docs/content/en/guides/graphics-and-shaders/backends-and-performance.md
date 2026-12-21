@@ -156,7 +156,7 @@ Three incremental trackers minimize uploads:
 | :--- | :--- | :--- |
 | `phase.input_ms` | Hit-test, routing, L2 handlers | Sync I/O or heavy work inside event handlers. Move I/O to `ui.Task`; target nodes directly via O(1) `Ref.Focus()`. |
 | `phase.animate_ms` | `ChannelBank` tick and patch | Thousands of active channels or heavy `OnSettle`. Inspect `active_channels`. |
-| `phase.build_ms` | L2 builders and reconciliation | `root_rebuild: true` from root `State.Get`, `win.Update`, `Env()` churn, or `AnimateValue`. Run `etch ctl callsites on`, `scopes`, `jank bundle 3`. |
+| `phase.build_ms` | L2 builders and reconciliation | `root_rebuild: true` from root `State.Get`, `win.Update`, `Env()` churn, heavy-scope `Channel.Observe(c)`, or `WakeAfter` loops. Check `etch ctl status`/`perf` (`warnings_count`, `warning_codes`) and run `etch ctl callsites on`, `scopes`, `jank bundle 3`. |
 | `phase.layout_ms` | Flex/grid, shaping, virtualization | `layout_cycle`, unvirtualized text/lists, or oversized dirty scopes. Check `etch ctl warnings`; use `TextSource` / `DocLayout` / `ui.For` / `ui.ForN` (`ForOpts{UniformExtent: ...}`). |
 | `phase.compile_ms` | Delta packing + `RDGCompiler` | Deep `Isolate` nesting (`> 4`), `full_damage` (> 55%), high item count. |
 | `phase.render_ms` | Resource sync + `gpu_encode_ms` | Compare to `gpu_encode_ms` and `UploadedBytes` / `StagedCopies`. |
@@ -168,9 +168,21 @@ Three incremental trackers minimize uploads:
 
 | Primitive | Tier | Rebuilds Go? | Upload Path | Best For |
 | :--- | :---: | :---: | :--- | :--- |
-| `ChannelBank` (`Animate`, `Interactive`, `Presence`, `Spring`, `Transition`, `Tween`, `Bind`) | **L1** | **No** | `SceneUploadPatchOnly` | Continuous motion, hover/press/focus, implicit property and FLIP transitions, scroll physics. |
+| `ChannelBank` (`Animate`, `Interactive`, `Presence`, `Spring`, `Transition`, `Tween`, `Bind`, `Mix` incl. `Border`, `ShaderOpts.UniformChannels`) | **L1** | **No** | `SceneUploadPatchOnly` | Continuous motion, hover/press/focus, implicit property and FLIP transitions, animated borders, custom shader uniforms, scroll physics. |
 | `ui.State[T]` | **L2** | **Yes** (reading scopes) | `SceneUploadDelta` | Discrete state changes, selection, text, routes. |
-| `ui.AnimateValue` | **L1 → L2** | **Yes** (every moving frame) | `SceneUploadDelta` | Rare animated values driving layout geometry. |
+| `Channel.Observe(c)` | **L1 → L2** | **Yes** (subscribed leaf scope while active) | `SceneUploadDelta` | Rare animated values driving continuous layout reflow, formatted text, or procedural `Canvas.Draw` — confine to a tiny leaf `ui.Scope`. |
+
+### Automatic L2 Motion Performance Guards
+
+In dev mode (`go tool etch dev --live`) and headless tests (`ui/uitest`), Etch automatically detects accidental 60–144 Hz L2 rebuild loops with **zero production overhead** (gated on active dev diagnostics):
+
+- **`l2_anim_heavy_scope`:** Fires when `Channel.Observe(c)` drives the root scope (`> 20` nodes) or any child scope (`> 32` nodes, or `> 20` nodes taking `> 500 µs`) for `≥ 3` consecutive animated frames. Tiny leaf `ui.Scope`s (`≤ 20` nodes) never false-positive.
+- **`frequent_root_rebuild`:** Fires when the root scope (`> 32` nodes) rebuilds `≥ 10` times within `250 ms` without input or resize (catching `State.Set` / `WakeAfter` frame loops).
+
+Both warnings surface immediately across every workflow:
+- **Humans (DevTools):** Clickable amber **`Warn N`** badge in the floating Live Status Pill, Workbench header, and Perf subbar jumping to the Warnings section (with exact `callsite`, `scope_id`, node count, and fix suggestion).
+- **Agents / CLI (`etch ctl`):** `etch ctl status`, `etch ctl perf`, and `etch ctl summary` all expose `warnings_count`, `warning_codes`, and `top_warning` alongside `etch ctl warnings`.
+- **CI (`ui/uitest`):** `tv.AssertNoDevWarnings(t)` fails the test immediately if either warning fires.
 
 ::callout{type="important" title="Verified runtime limits"}
 - **Per-scope expression caps (`ui/view.go`):** Max **511** reactive color expressions and **1,023** reactive channel expressions per `ui.Scope`. Overflow degrades silently to static values — split dense dashboards into smaller scopes.
@@ -233,7 +245,7 @@ Key `gpu.FrameStats` fields: `Draws`/`Instances`, `UploadedBytes`/`StagedCopies`
 
 Rules to stay on the fast path:
 1. Wrap live regions in tight `ui.Scope`s (keep damage well under 55%).
-2. Drive motion at L1 (`Animate`/`Interactive`/`Presence`/`Spring`/`Transition`), not `ui.State` timers.
+2. Drive motion at L1 (`Animate` with optional `Props` filter, `Interactive`, `Presence`, `Spring`/`Transition`/`Tween` + `Bind()` / `Mix` / `ShaderOpts.UniformChannels`), not `ui.State` timers or root `Channel.Observe(c)`.
 3. Redraw live canvases via `ref.RequestDraw()`.
 4. Keep `Isolate` nesting ≤ 4 (TBDR tile SRAM) and top-level IMR scratch area ≤ 2 MiB; prefer `PushOpacity` over `PushLayer`.
 5. Keep backdrop blur (`BackdropFilters(ui.FilterBlur(...))` / `ShaderOpts.BackdropBlur`) bounds tight; parse SVGs and upload images once; reuse package-level `WithSoftware` assets.

@@ -244,6 +244,9 @@ func Root(c *ui.Ctx, m *Model) {
 		clk.running = false
 	}
 
+	hueCh := ui.Spring(c, float32(hue), ui.SpringSnappy())
+	intensityCh := ui.Spring(c, float32(intensity), ui.SpringSnappy())
+
 	params := AuroraParams{
 		Time:      tVal,
 		Speed:     float32(speed),
@@ -252,6 +255,9 @@ func Root(c *ui.Ctx, m *Model) {
 		Pointer:   [2]float32{px, py},
 		Aspect:    2.2,
 		Mode:      float32(mode),
+	}
+	uniformChannels := [3][4]ui.Channel{
+		0: {2: hueCh, 3: intensityCh},
 	}
 
 	ui.Col(c).Fill().Bg(p.bg).Scroll(ui.ScrollOpts{State: m.Scroll}).Body(func() {
@@ -310,9 +316,10 @@ func Root(c *ui.Ctx, m *Model) {
 					stageParams := params
 					stageParams.Aspect = stageW / max(stageH, 1)
 					ui.Shader(c, auroraShader, ui.ShaderOpts{
-						Radius:   16,
-						Uniforms: stageParams.Uniforms(),
-						Alt:      "Interactive aurora WGSL shader stage",
+						Radius:          16,
+						Uniforms:        stageParams.Uniforms(),
+						UniformChannels: uniformChannels,
+						Alt:             "Interactive aurora WGSL shader stage",
 					}).Fill()
 					ui.Row(c).W(ui.Fill).PadAll(12).Justify(ui.AlignSpaceBetween).Cross(ui.AlignStart).Body(func() {
 						ui.Row(c).PadXY(10, 6).Radius(8).Bg(ui.HexA(0x090D1A99)).Body(func() {
