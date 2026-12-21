@@ -393,6 +393,9 @@ func (v *Root) resetInteractForReuse(id NodeID) {
 	if slot.hasInput && slot.input.OnLayoutHover != nil {
 		v.layoutHoverCount = max(v.layoutHoverCount-1, 0)
 	}
+	if slot.hasInput && (slot.input.OnPointerZoom != nil || slot.input.OnCapture != nil) {
+		v.pointerZoomCount = max(v.pointerZoomCount-1, 0)
+	}
 	*slot = interactNodeState{}
 }
 
@@ -408,6 +411,9 @@ func (v *Root) freeInteract(id NodeID) {
 	}
 	if slot.hasInput && slot.input.OnLayoutHover != nil {
 		v.layoutHoverCount = max(v.layoutHoverCount-1, 0)
+	}
+	if slot.hasInput && (slot.input.OnPointerZoom != nil || slot.input.OnCapture != nil) {
+		v.pointerZoomCount = max(v.pointerZoomCount-1, 0)
 	}
 	*slot = interactNodeState{}
 	v.interactFree = append(v.interactFree, idx)

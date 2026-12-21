@@ -111,6 +111,8 @@ func (v *Root) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isCl
 		f1 = in.input.OnPointerCancel
 	case kind == input.PointerScroll:
 		f1 = in.input.OnScroll
+	case kind == input.PointerZoom:
+		f1 = in.input.OnPointerZoom
 	case kind == input.PointerLookUp:
 		f1 = in.input.OnPointerLookUp
 	case kind == input.KeyReleased:
@@ -137,7 +139,8 @@ func (v *Root) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isCl
 var surfaceEventKindMap = [...]EventKind{
 	input.PointerMove: EventPointerMove, input.PointerDown: EventPointerDown, input.PointerUp: EventPointerUp,
 	input.PointerCancel: EventPointerCancel, input.PointerLeave: EventPointerLeave, input.PointerScroll: EventPointerScroll,
-	input.KeyPressed: EventKeyDown, input.KeyReleased: EventKeyUp, input.TextInput: EventTextInput,
+	input.PointerZoom: EventPointerZoom,
+	input.KeyPressed:  EventKeyDown, input.KeyReleased: EventKeyUp, input.TextInput: EventTextInput,
 	input.SurfaceCommand: EventCommand, input.SurfaceCommandEnabled: EventCommandEnabled, input.PointerLookUp: EventPointerLookUp,
 }
 
@@ -155,7 +158,7 @@ func (v *Root) fillInputEventBase(ie *InputEvent, ev input.SurfaceEvent, target 
 	}
 	*ie = InputEvent{
 		Target: nodeKeySafe(v, target), Kind: eventKindFromSurface(ev.Kind), WindowX: float32(ev.X), WindowY: float32(ev.Y),
-		DX: float32(ev.DX), DY: float32(ev.DY), Button: ev.Button, Buttons: ev.Buttons, Clicks: ev.Clicks,
+		DX: float32(ev.DX), DY: float32(ev.DY), Scale: float32(ev.Scale), Button: ev.Button, Buttons: ev.Buttons, Clicks: ev.Clicks,
 		Pointer: ev.Pointer, Key: ev.Key, PhysicalKey: ev.PhysicalKey, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat,
 		Text: ev.Text, ScrollPhase: ev.ScrollPhase, Precise: ev.Precise, Momentum: ev.Momentum,
 		Timestamp: ts, HoverSource: HoverPointer, v: v, targetID: target,
@@ -170,6 +173,25 @@ func (v *Root) resolveEventTarget(raw uint64, gen uint32, lh hit.RouterResult) N
 		return v.hitTargetNode(lh.Hit)
 	}
 	return 0
+}
+
+func (v *Root) resolveZoomTarget(ev input.SurfaceEvent, raw uint64, gen uint32, lh hit.RouterResult) NodeID {
+	if id := v.resolveEventTarget(raw, gen, lh); id != 0 {
+		return id
+	}
+	if v.surf == nil || v.surf.Router() == nil || v.surf.HitIndex() == nil {
+		return 0
+	}
+	ws := v.surf.WorkScene()
+	hits := v.surf.Router().QueryHits(v.surf.HitIndex(), ws.Transforms, ws.Clips, v.surf.DIPViewport(), ev.X, ev.Y, true, v.inputAuxState.zoomHitsBuf[:0])
+	v.inputAuxState.zoomHitsBuf = hits
+	if len(hits) == 0 {
+		return 0
+	}
+	id := v.hitTargetNode(hits[0])
+	clear(hits)
+	v.inputAuxState.zoomHitsBuf = hits[:0]
+	return id
 }
 
 func (v *Root) handleL1Event(e rt.Event) input.EventOutcome {
@@ -299,6 +321,13 @@ func (v *Root) handleL1Event(e rt.Event) input.EventOutcome {
 		return input.OutcomeHandled
 	case input.PointerScroll:
 		if v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen)) {
+			return input.OutcomeHandled
+		}
+	case input.PointerZoom:
+		if v.pointerZoomCount == 0 {
+			return input.OutcomeIgnored
+		}
+		if handled, prevented := v.dispatchInputPath(v.resolveZoomTarget(ev, e.NodeID, e.NodeGen, lh), ev, false); handled || prevented {
 			return input.OutcomeHandled
 		}
 	case input.PointerLookUp:

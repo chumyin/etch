@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"ekesti.dev/etch/internal/rt/hit"
 	sysinput "ekesti.dev/etch/sys/input"
 )
 
@@ -38,28 +39,29 @@ const (
 	EventCommand
 	EventCommandEnabled
 	EventPointerLookUp
+	EventPointerZoom
 )
 
 type InputEvent struct {
-	Phase                      EventPhase
-	Target, Current            NodeKey
-	Kind                       EventKind
-	LocalX, LocalY             float32
-	WindowX, WindowY, DX, DY   float32
-	Button, Clicks             int
-	Buttons                    uint8
-	Pointer                    sysinput.PointerKind
-	Key, PhysicalKey           sysinput.Key
-	Code                       sysinput.KeyCode
-	Mods                       sysinput.Modifiers
-	Repeat, Precise, Momentum  bool
-	Text                       string
-	ScrollPhase                sysinput.ScrollPhase
-	Timestamp                  time.Duration
-	HoverSource                HoverSource
-	v                          *Root
-	targetID, currentID        NodeID
-	stopProp, prevent, handled bool
+	Phase                           EventPhase
+	Target, Current                 NodeKey
+	Kind                            EventKind
+	LocalX, LocalY                  float32
+	WindowX, WindowY, DX, DY, Scale float32
+	Button, Clicks                  int
+	Buttons                         uint8
+	Pointer                         sysinput.PointerKind
+	Key, PhysicalKey                sysinput.Key
+	Code                            sysinput.KeyCode
+	Mods                            sysinput.Modifiers
+	Repeat, Precise, Momentum       bool
+	Text                            string
+	ScrollPhase                     sysinput.ScrollPhase
+	Timestamp                       time.Duration
+	HoverSource                     HoverSource
+	v                               *Root
+	targetID, currentID             NodeID
+	stopProp, prevent, handled      bool
 }
 
 func (e *InputEvent) StopPropagation() {
@@ -86,7 +88,7 @@ func (e *InputEvent) ReleaseCapture() {
 
 type Input struct {
 	OnCapture, OnPointerDown, OnPointerMove, OnPointerUp, OnPointerCancel func(*InputEvent)
-	OnClick, OnScroll, OnPointerLookUp, OnKeyDown, OnKeyUp                func(*InputEvent)
+	OnClick, OnScroll, OnPointerZoom, OnPointerLookUp, OnKeyDown, OnKeyUp func(*InputEvent)
 	OnTextInput, OnCommand, OnCommandEnabled                              func(*InputEvent)
 	OnPointerHover, OnLayoutHover                                         func(entered bool, ev *InputEvent)
 	HitSlop                                                               Edge
@@ -97,6 +99,7 @@ type Input struct {
 type viewInputAux struct {
 	captured         NodeID
 	layoutHoverChain []NodeID
+	zoomHitsBuf      []hit.Region
 }
 
 func (v *Root) inputAux(create bool) *viewInputAux {

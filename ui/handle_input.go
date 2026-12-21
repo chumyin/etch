@@ -53,13 +53,28 @@ func chainVoid(a, b func()) func() {
 	}
 	return func() { a(); b() }
 }
+func chainInputEvent(a, b func(*InputEvent)) func(*InputEvent) {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return func(ev *InputEvent) {
+		a(ev)
+		if ev == nil || !ev.stopProp {
+			b(ev)
+		}
+	}
+}
 func mergeInput(a, b Input) Input {
 	out := Input{
 		OnCapture: chain1(a.OnCapture, b.OnCapture), OnPointerDown: chain1(a.OnPointerDown, b.OnPointerDown),
 		OnPointerMove: chain1(a.OnPointerMove, b.OnPointerMove), OnPointerUp: chain1(a.OnPointerUp, b.OnPointerUp),
 		OnPointerCancel: chain1(a.OnPointerCancel, b.OnPointerCancel), OnClick: chain1(a.OnClick, b.OnClick),
-		OnScroll: chain1(a.OnScroll, b.OnScroll), OnPointerLookUp: chain1(a.OnPointerLookUp, b.OnPointerLookUp),
-		OnKeyDown: chain1(a.OnKeyDown, b.OnKeyDown), OnKeyUp: chain1(a.OnKeyUp, b.OnKeyUp),
+		OnScroll: chain1(a.OnScroll, b.OnScroll), OnPointerZoom: chainInputEvent(a.OnPointerZoom, b.OnPointerZoom),
+		OnPointerLookUp: chain1(a.OnPointerLookUp, b.OnPointerLookUp),
+		OnKeyDown:       chain1(a.OnKeyDown, b.OnKeyDown), OnKeyUp: chain1(a.OnKeyUp, b.OnKeyUp),
 		OnTextInput: chain1(a.OnTextInput, b.OnTextInput), OnCommand: chain1(a.OnCommand, b.OnCommand),
 		OnCommandEnabled: chain1(a.OnCommandEnabled, b.OnCommandEnabled),
 		OnPointerHover:   chain2(a.OnPointerHover, b.OnPointerHover), OnLayoutHover: chain2(a.OnLayoutHover, b.OnLayoutHover),
@@ -86,6 +101,7 @@ func (h Node) Input(inp Input) Node {
 	v := h.c.v
 	in := v.ensureInteract(h.id)
 	hadLH := in.hasInput && in.input.OnLayoutHover != nil
+	hadZoomCap := in.hasInput && (in.input.OnPointerZoom != nil || in.input.OnCapture != nil)
 	if in.hasInput {
 		inp = mergeInput(in.input, inp)
 	}
@@ -96,6 +112,14 @@ func (h Node) Input(inp Input) Node {
 			addSparseNodeID(&v.layoutHoverNodes, h.id)
 		} else {
 			v.layoutHoverCount = max(v.layoutHoverCount-1, 0)
+		}
+	}
+	hasZoomCap := inp.OnPointerZoom != nil || inp.OnCapture != nil
+	if hadZoomCap != hasZoomCap {
+		if hasZoomCap {
+			v.pointerZoomCount++
+		} else {
+			v.pointerZoomCount = max(v.pointerZoomCount-1, 0)
 		}
 	}
 	in.input, in.hasInput = inp, true
@@ -160,6 +184,19 @@ func (v *Root) syncShortcutDelta(id NodeID, in *interactNodeState, wasCap bool) 
 }
 func (h Node) OnPointerDown(fn func(*InputEvent)) Node {
 	return h.setInteract(hit.FlagPressable, func(in *interactNodeState) { in.onPointerDown = chain1(in.onPointerDown, fn) })
+}
+func (h Node) OnPointerZoom(fn func(*InputEvent)) Node {
+	if !h.ok() || fn == nil {
+		return h
+	}
+	return h.setInteract(0, func(in *interactNodeState) {
+		hadZoomCap := in.hasInput && (in.input.OnPointerZoom != nil || in.input.OnCapture != nil)
+		in.input.OnPointerZoom = chainInputEvent(in.input.OnPointerZoom, fn)
+		in.hasInput = true
+		if !hadZoomCap {
+			h.c.v.pointerZoomCount++
+		}
+	})
 }
 func (h Node) OnHover(fn func(entered bool)) Node {
 	return h.setInteract(hit.FlagHoverable, func(in *interactNodeState) { in.onHover = chain1(in.onHover, fn) })

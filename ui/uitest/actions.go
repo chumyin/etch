@@ -373,3 +373,9 @@ func (tv *TestRoot) WaitTasks(t testing.TB, timeout time.Duration) {
 
 // LookUp dispatches a PointerLookUp event at (x, y) and steps one frame.
 func (tv *TestRoot) LookUp(x, y float64) { tv.sendAndStep(Event{Kind: PointerLookUp, X: x, Y: y}) }
+
+// Zoom dispatches a PointerZoom event with multiplicative scale factor at (x, y)
+// (with optional modifier bitmasks) and steps one frame.
+func (tv *TestRoot) Zoom(x, y, scale float64, mods ...input.Modifiers) EventOutcome {
+	return tv.sendAndStep(Event{Kind: PointerZoom, X: x, Y: y, Scale: scale, Mods: combineMods(mods)})
+}

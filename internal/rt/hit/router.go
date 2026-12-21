@@ -164,7 +164,7 @@ func (r *Router) Handle(ev input.SurfaceEvent, idx *Index, xforms []scene.Transf
 		r.scroll, r.momentum, res.NeedsL2 = nodeGen{}, nodeGen{}, true
 	case input.PointerScroll:
 		r.handleScroll(ev, idx, xforms, clips, viewport, &res)
-	case input.PointerLookUp:
+	case input.PointerLookUp, input.PointerZoom:
 		if hits := r.queryHits(idx, xforms, clips, viewport, ev.X, ev.Y, true); len(hits) > 0 {
 			res.Hit, res.HasHit, res.NeedsL2 = hits[0], true, slices.ContainsFunc(hits, func(h Region) bool { return h.HasHandler })
 		}

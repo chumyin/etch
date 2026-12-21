@@ -90,7 +90,7 @@ type Root struct {
 	freeScopes, asyncDirtyScopes, dirtyScopes, rebuiltScopes, scopeRunBuf, viewportScopes, scaleScopes, envScopes, nextFrameScopes []scopeID
 	freeNodes, dirtyBoundaries, onLayoutNodes, customChildScratch, onLayoutScratch, hoverChain, pressedChain                       []NodeID
 	shortcutCaptureNodes, focusTrapNodes, layoutHoverNodes, dropTargetNodes, dirtySegNodes                                         []NodeID
-	liveNodes, liveScopes, layoutScratchHint, shortcutCapCount, layoutHoverCount, eventDepth, activeTaskCount                      int
+	liveNodes, liveScopes, layoutScratchHint, shortcutCapCount, layoutHoverCount, pointerZoomCount, eventDepth, activeTaskCount    int
 	dirtyMu, timersMu, nextFrameMu, drivenMu, taskMu, postMu, shaderAssetsMu                                                       sync.Mutex
 	shaderAssets                                                                                                                   map[shaderAssetKey]igpu.MaterialHandle
 	nowNS, activeTasks, lastFrameNS                                                                                                atomic.Int64
@@ -649,7 +649,7 @@ func (v *Root) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if hasL2 {
 		switch ev.Kind {
 		case input.KeyPressed, input.SurfaceCommand, input.SurfaceCommandEnabled,
-			input.PointerLookUp, input.PointerScroll,
+			input.PointerLookUp, input.PointerScroll, input.PointerZoom,
 			input.DataDragOver, input.DataDrop, input.FileDragOver, input.FileDrop:
 			return l2Out
 		}
