@@ -8,12 +8,18 @@ import (
 )
 
 func (v *Root) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick bool) (handled, prevented bool) {
-	return v.dispatchInputPathUntil(target, 0, ev, isClick, false)
+	handled, prevented, _, _ = v.dispatchInputPathStopped(target, 0, ev, isClick, false)
+	return handled, prevented
 }
 
 func (v *Root) dispatchInputPathUntil(target, stopBefore NodeID, ev input.SurfaceEvent, isClick, skipCapture bool) (handled, prevented bool) {
+	handled, prevented, _, _ = v.dispatchInputPathStopped(target, stopBefore, ev, isClick, skipCapture)
+	return handled, prevented
+}
+
+func (v *Root) dispatchInputPathStopped(target, stopBefore NodeID, ev input.SurfaceEvent, isClick, skipCapture bool) (handled, prevented bool, stoppedAt NodeID, stoppedCapture bool) {
 	if target == 0 {
-		return false, false
+		return false, false, 0, false
 	}
 	var pathBuf [32]NodeID
 	path := pathBuf[:0]
@@ -24,7 +30,7 @@ func (v *Root) dispatchInputPathUntil(target, stopBefore NodeID, ev input.Surfac
 		path = append(path, cur)
 	}
 	if len(path) == 0 {
-		return false, false
+		return false, false, 0, false
 	}
 	ie, slot := v.borrowInputEvent()
 	defer v.releaseInputEvent(slot)
@@ -47,7 +53,7 @@ func (v *Root) dispatchInputPathUntil(target, stopBefore NodeID, ev input.Surfac
 				setCur(path[i])
 				in.input.OnCapture(ie)
 				if ie.stopProp {
-					return ie.handled, ie.prevent
+					return ie.handled, ie.prevent, path[i], true
 				}
 			}
 		}
@@ -59,13 +65,13 @@ func (v *Root) dispatchInputPathUntil(target, stopBefore NodeID, ev input.Surfac
 		}
 		setCur(path[i])
 		if v.invokeBubbleHandler(path[i], ev.Kind, isClick, ie) && ie.stopProp {
-			return ie.handled, ie.prevent
+			return ie.handled, ie.prevent, path[i], false
 		}
 		if v.isModalPortalNode(path[i]) {
 			break
 		}
 	}
-	return ie.handled, ie.prevent
+	return ie.handled, ie.prevent, 0, false
 }
 
 func (v *Root) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isClick bool, ie *InputEvent) bool {
@@ -563,10 +569,13 @@ func (v *Root) handleScrollEvent(ev input.SurfaceEvent, lh hit.RouterResult, tar
 		return true
 	}
 	if target = cmp.Or(target, v.resolveEventTarget(0, 0, lh)); target != 0 {
-		handled, prevented := v.dispatchInputPath(target, ev, false)
-		if !prevented {
-			if v.applyScrollFallback(cmp.Or(v.resolveLiveNode(lh.ScrollTarget, lh.ScrollGen), target), ev) {
-				return true
+		handled, prevented, stoppedAt, stoppedCapture := v.dispatchInputPathStopped(target, 0, ev, false, false)
+		if !prevented && !stoppedCapture {
+			start := cmp.Or(v.resolveLiveNode(lh.ScrollTarget, lh.ScrollGen), target)
+			if stoppedAt == 0 || v.isDescendantOrEqual(start, stoppedAt) {
+				if v.applyScrollFallback(start, stoppedAt, ev) {
+					return true
+				}
 			}
 		}
 		return handled || prevented
@@ -623,7 +632,7 @@ func (v *Root) defaultKeyTarget() NodeID {
 	return v.rootNode
 }
 
-func (v *Root) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
+func (v *Root) applyScrollFallback(start, stopAfter NodeID, ev input.SurfaceEvent) bool {
 	if v.surf == nil {
 		return false
 	}
@@ -647,7 +656,7 @@ func (v *Root) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 				return true
 			}
 		}
-		if v.isPortalNode(cur) {
+		if cur == stopAfter || v.isPortalNode(cur) {
 			break
 		}
 	}

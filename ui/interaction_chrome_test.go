@@ -528,3 +528,90 @@ func TestInertChildUnderExplicitZDoesNotInterceptPointerDown(t *testing.T) {
 		t.Fatalf("inert child under ZOrder(1) hijacked PointerDown into editor: editorDowns=%d", editorDowns)
 	}
 }
+
+func TestPositiveZOrderSortsSiblingPaintOrder(t *testing.T) {
+	var paintOrder []string
+	v := newView(rt.NewSurface(nil, 200, 200, 1), func(c *Ctx) {
+		Box(c).Fill().Body(func() {
+			// Earlier sibling with higher positive ZOrder must paint LAST (on top).
+			Box(c).Absolute().Fill().ZOrder(2).Draw(func(*Canvas, geom.RectF) {
+				paintOrder = append(paintOrder, "z2-panel")
+			})
+			// Later sibling with lower positive ZOrder paints beneath z2-panel.
+			Box(c).Absolute().Fill().ZOrder(1).Draw(func(*Canvas, geom.RectF) {
+				paintOrder = append(paintOrder, "z1-guard")
+			})
+			// Default ZOrder(0) sibling built after both paints FIRST (beneath guard).
+			Box(c).Absolute().Fill().Draw(func(*Canvas, geom.RectF) {
+				paintOrder = append(paintOrder, "z0-status")
+			})
+		})
+	}, RootOpts{})
+	defer v.Detach()
+
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
+	want := []string{"z0-status", "z1-guard", "z2-panel"}
+	if len(paintOrder) != len(want) || paintOrder[0] != want[0] || paintOrder[1] != want[1] || paintOrder[2] != want[2] {
+		t.Fatalf("positive ZOrder sibling paint order = %v, want %v", paintOrder, want)
+	}
+}
+
+func TestScrollStopPropagationBlocksAncestorScrollFallback(t *testing.T) {
+	var strip ScrollState
+	childVertical := 0
+	stripObserved := 0
+
+	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
+		Box(c).Fill().Scroll(ScrollOpts{
+			State: &strip,
+			Axes:  ScrollHorizontal,
+		}).Input(Input{
+			OnScroll: func(*InputEvent) {
+				stripObserved++
+			},
+		}).Body(func() {
+			Box(c).Size(Px(400), Px(300)).Input(Input{
+				OnScroll: func(ev *InputEvent) {
+					if ev.DX*ev.DX <= ev.DY*ev.DY {
+						childVertical++
+						ev.StopPropagation()
+					}
+				},
+			})
+		})
+	}, RootOpts{})
+	defer v.Detach()
+
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	// Vertical trackpad scroll with slight DX wobble: child consumes and stops propagation.
+	// Ancestor horizontal scroll container must NOT receive DX overscroll.
+	out := v.dispatchEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 200, Y: 150,
+		DX: 4, DY: -20, Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: 16 * time.Millisecond,
+	})
+	if out != input.OutcomeHandled {
+		t.Fatalf("vertical scroll outcome = %v, want OutcomeHandled", out)
+	}
+	if childVertical != 1 || stripObserved != 0 {
+		t.Fatalf("childVertical=%d stripObserved=%d, want 1/0", childVertical, stripObserved)
+	}
+	if sx, _ := strip.Offset(); sx != 0 {
+		t.Fatalf("ancestor horizontal scroll leaked on child StopPropagation: offsetX=%v, want 0", sx)
+	}
+
+	// Deliberate horizontal scroll: child does NOT stop propagation, so ancestor observes and scrolls.
+	out = v.dispatchEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 200, Y: 150,
+		DX: 20, DY: -2, Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: 32 * time.Millisecond,
+	})
+	if out != input.OutcomeHandled {
+		t.Fatalf("horizontal scroll outcome = %v, want OutcomeHandled", out)
+	}
+	if stripObserved != 1 {
+		t.Fatalf("expected ancestor observer to run on horizontal scroll, stripObserved=%d", stripObserved)
+	}
+	if sx, _ := strip.Offset(); sx == 0 {
+		t.Fatalf("expected ancestor horizontal scroll to move/overscroll on horizontal swipe, got offsetX=0")
+	}
+}
