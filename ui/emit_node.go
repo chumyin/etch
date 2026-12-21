@@ -601,7 +601,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				clipFlags |= uint32(scene.ClipFlagUniform)
 			}
 		}
-		if animSize || animRadius || hasClipRadCh {
+		if animSize || animRadius || hasClipRadCh || okW || okH {
 			pushedDynamicClip = true
 			v.enc.PushDynamicScope(false, true)
 		}
@@ -612,6 +612,14 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 		if hasClipRadCh && clipIdx >= 0 {
 			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetClipRadius, Channel: clipRadCh, TargetSlot: uint32(clipIdx), ParentXF: v.enc.CurrentTransform(), FromScalar: [4]float32{inset}, Bounds: rect})
+		}
+		if (okW || okH) && clipIdx >= 0 {
+			v.enc.BindChannel(rt.ChannelBind{
+				TargetKind: rt.TargetClipSize, Channel: chW, ChannelY: chH,
+				TargetSlot: uint32(clipIdx), ParentXF: v.enc.CurrentTransform(),
+				FromScalar: [4]float32{cw - float32(rect.W), ch - float32(rect.H)},
+				Bounds:     rect,
+			})
 		}
 	}
 

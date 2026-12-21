@@ -1183,6 +1183,34 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 			}
 			continue
 		}
+		if cb.TargetKind == TargetClipSize {
+			sW, _ := b.resolve(cb.Channel)
+			sH, _ := b.resolve(cb.ChannelY)
+			if sW == nil && sH == nil {
+				b.DroppedStaleBinds++
+				continue
+			}
+			if !forceAll && (sW == nil || !sW.dirty) && (sH == nil || !sH.dirty) {
+				continue
+			}
+			if ci := int(cb.TargetSlot); ci >= 0 && ci < len(work.Clips) {
+				cl := &work.Clips[ci]
+				newW, newH := cl.Rect[2], cl.Rect[3]
+				if sW != nil {
+					newW = max(sW.value+cb.FromScalar[0], 0)
+				}
+				if sH != nil {
+					newH = max(sH.value+cb.FromScalar[1], 0)
+				}
+				if cl.Rect[2] != newW || cl.Rect[3] != newH {
+					cl.Rect[2], cl.Rect[3] = newW, newH
+					work.MarkPoolDirty(scene.DirtyTrackClips, uint32(ci), 1)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
+				}
+			}
+			continue
+		}
 		s, _ := b.resolve(cb.Channel)
 		if s == nil {
 			b.DroppedStaleBinds++

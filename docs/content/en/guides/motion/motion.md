@@ -389,7 +389,15 @@ When you need synchronized multi-node curves, scroll-linked expressions, or expl
 | `ui.Spring` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) Channel` | Scoped spring channel; initializes at `target` (or `from[0]`) on mount |
 | `ui.Transition` | `func(c *Ctx, target float32, spec TransitionSpec, from ...float32) Channel` | Scoped master-clock transition channel |
 | `ui.Tween` | `func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Channel` | Runs while `active`; changing `resetKey` restarts from `from` (use `CurveCosine` + `CadenceAmbient` for 30 Hz pulses, or `CurveStep` for sparse discrete blinks) |
-| `ui.AnimateValue` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32` | :badge[Escape Hatch]{variant="warning"} Marks enclosing `Scope` dirty every frame; use only for layout/text |
+| `ui.AnimateValue` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32` | :badge[Escape Hatch]{variant="warning"} Marks enclosing `Scope` dirty every frame; confine to a tiny `ui.Scope` only when Go-side layout/text/custom draw requires it |
+
+::callout
++++
+type = "warning"
+title = "Default to L1 channels; treat AnimateValue as an escape hatch"
++++
+`ui.Spring`, `ui.Transition`, `ui.Tween`, `ui.Lerp`, and `ui.Mix` evaluate entirely inside L1 `ChannelBank` with **zero L2 rebuilds, zero Flexbox relayouts, and zero allocations** at 120–144 Hz. Calling `ui.AnimateValue` inside a large or unscoped root builder turns a `1–2 ms` tree build into a sustained 20–40% single-core CPU burn during every transition. Always drive transforms, opacity, colors, borders, radii, and box/clip sizes through `ui.Channel` + `h.Bind()` (with `ui.OnSettle` for post-transition cleanup), and isolate any unavoidable `ui.AnimateValue` inside the smallest possible `ui.Scope`.
+::
 
 ### Expression Graphs and `Node.Bind()`
 

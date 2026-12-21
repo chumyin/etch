@@ -588,6 +588,7 @@ func TestExprDivAndRadiusBorderWidthBinds(t *testing.T) {
 	screenRadCh := surf.CreateChannel(ChanSpring, 10)
 	localRadCh := surf.CreateChannel(ChanExpr, 40)
 	widthCh := surf.CreateChannel(ChanExpr, 4)
+	clipHCh := surf.CreateChannel(ChanConst, 150)
 	surf.SetExpr(localRadCh, ExprDiv, screenRadCh, scaleCh, 0, 0, 0)
 	surf.SetExpr(widthCh, ExprDiv, 0, scaleCh, 0, 1, 0)
 
@@ -599,12 +600,14 @@ func TestExprDivAndRadiusBorderWidthBinds(t *testing.T) {
 		enc.BindChannel(ChannelBind{TargetKind: TargetBorderWidth, Channel: widthCh, ItemSlot: rectH.Slot, Bounds: geom.RectF{W: 200, H: 150}})
 		clipIdx = enc.PushClipRect([4]float32{0, 0, 200, 150}, [4]float32{}, uint32(scene.ClipFlagUniform))
 		enc.BindChannel(ChannelBind{TargetKind: TargetClipRadius, Channel: localRadCh, TargetSlot: uint32(clipIdx), FromScalar: [4]float32{1}, Bounds: geom.RectF{W: 200, H: 150}})
+		enc.BindChannel(ChannelBind{TargetKind: TargetClipSize, ChannelY: clipHCh, TargetSlot: uint32(clipIdx), FromScalar: [4]float32{0, -2}, Bounds: geom.RectF{W: 200, H: 150}})
 		enc.PopClip()
 	})
 	_, _ = surf.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	surf.SetChannel(scaleCh, 0.5)
 	surf.SetChannel(screenRadCh, 8)
+	surf.SetChannel(clipHCh, 90)
 	_, _ = surf.StepFrame(16*time.Millisecond, 32*time.Millisecond)
 	ws := surf.WorkScene()
 	if got := ws.Items[rectH.Slot].Extra0; math.Abs(float64(got-16)) > 1e-4 {
@@ -615,6 +618,9 @@ func TestExprDivAndRadiusBorderWidthBinds(t *testing.T) {
 	}
 	if got := ws.Clips[clipIdx].Radii; math.Abs(float64(got[0]-15)) > 1e-4 || ws.Clips[clipIdx].Flags&uint32(scene.ClipFlagAxisRect) != 0 {
 		t.Fatalf("TargetClipRadius = %+v flags=%#x, want 15 non-axis", got, ws.Clips[clipIdx].Flags)
+	}
+	if got := ws.Clips[clipIdx].Rect[3]; math.Abs(float64(got-88)) > 1e-4 {
+		t.Fatalf("TargetClipSize height = %v, want 88", got)
 	}
 }
 

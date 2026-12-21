@@ -114,6 +114,7 @@ var targetKindSlotSpec = [...]bindSlotSpec{
 	TargetRectSize:     {hasItem: true, target: domainNone},
 	TargetItemRadius:   {hasItem: true, target: domainNone},
 	TargetClipRadius:   {target: domainClip},
+	TargetClipSize:     {target: domainClip},
 	TargetBorderWidth:  {hasItem: true, target: domainNone},
 	TargetTransform2D:  {target: domainTransform},
 	TargetTransform3D:  {target: domainTransform},

@@ -222,8 +222,15 @@ func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Ch
 	return animateMotionFloat(c, rt.ChanTransition, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanTransition, Transition: spec}, false)
 }
 
-// AnimateValue returns a scope-rebuilding spring-animated float32 toward target with spec.
+// AnimateValue is an escape hatch that returns a spring-animated float32 toward target
+// with spec by marking its enclosing ui.Scope dirty on every moving frame (L1 -> L2).
 // On first mount, it starts at from[0] if provided, otherwise at target.
+//
+// Prefer L1 channels (Spring, Transition, Tween, Lerp, Mix) with Node.Bind() or
+// Node.Animate / Node.Interactive for transforms, opacity, colors, radii, borders, and
+// clip/box sizing (zero L2 rebuilds at 120–144 Hz). Confine AnimateValue to a small
+// ui.Scope only when Go-side layout geometry, text content, or custom Draw/shader
+// parameters must change every frame.
 func AnimateValue(c *Ctx, target float32, spec SpringSpec, from ...float32) float32 {
 	initial := target
 	if len(from) > 0 {

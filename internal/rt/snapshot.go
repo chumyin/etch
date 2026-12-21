@@ -58,6 +58,7 @@ const (
 	TargetRectSize
 	TargetItemRadius
 	TargetClipRadius
+	TargetClipSize
 	TargetBorderWidth
 )
 
