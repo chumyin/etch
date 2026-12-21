@@ -216,20 +216,20 @@ func createTex2D(dev uintptr, srvPool, rtvPool *descPool, pf uint32, w, h int, f
 		DepthOrArraySize: 1, MipLevels: 1, Format: pf, SampleCount: 1,
 		Layout: d3d12TexLayoutUnknown, Flags: flags,
 	}
-	var clearPtr uintptr
+	var clearPtr *d3d12ClearValue
 	var cv d3d12ClearValue
 	if flags&d3d12ResFlagAllowRenderTarget != 0 {
 		cv.Format = pf
-		clearPtr = uintptr(unsafe.Pointer(&cv))
+		clearPtr = &cv
 	} else if flags&d3d12ResFlagAllowDepthStencil != 0 {
 		cv.Format = pf
 		cv.Color[0] = 1.0
-		clearPtr = uintptr(unsafe.Pointer(&cv))
+		clearPtr = &cv
 	}
 	var res uintptr
 	if hr := com8(dev, slotDevCreateCommittedResource,
 		uintptr(unsafe.Pointer(&hp)), uintptr(heapFlags),
-		uintptr(unsafe.Pointer(&desc)), uintptr(initState), clearPtr,
+		uintptr(unsafe.Pointer(&desc)), uintptr(initState), uintptr(unsafe.Pointer(clearPtr)),
 		uintptr(unsafe.Pointer(&iidID3D12Resource)), uintptr(unsafe.Pointer(&res)),
 	); failed(hr) || res == 0 {
 		log.Printf("d3d12: CreateCommittedResource(tex2d %dx%d fmt=%d flags=%#x state=%#x shared=%v) failed: HRESULT %#08x", w, h, pf, flags, initState, shared, uint32(hr))

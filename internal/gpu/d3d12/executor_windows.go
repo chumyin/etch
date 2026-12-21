@@ -550,7 +550,7 @@ func (r *Renderer) transitionTex(t *gpuTex, wantState, wantLayout, syncAfter, ac
 			Resource:     t.res,
 			Subresources: d3d12BarrierSubresourceRange{IndexOrFirstMipLevel: 0xFFFFFFFF},
 		}
-		bg := d3d12BarrierGroup{Type: d3d12BarrierTypeTexture, NumBarriers: 1, Barriers: uintptr(unsafe.Pointer(&tb))}
+		bg := d3d12BarrierGroup{Type: d3d12BarrierTypeTexture, NumBarriers: 1, Barriers: unsafe.Pointer(&tb)}
 		com3(r.cl7, slotCLBarrier, 1, uintptr(unsafe.Pointer(&bg)))
 		t.curLayout, t.curState = wantLayout, wantState
 		return
@@ -720,7 +720,7 @@ func (r *Renderer) beginRenderPass(rt *gpuTex, clearColor *[4]float32, useDepth,
 			EndingAccess:    d3d12RenderPassEndingAccess{Type: d3d12RenderPassEndPreserve},
 		}
 		var dsDesc d3d12RenderPassDepthStencilDesc
-		var dsArg uintptr
+		var dsPtr *d3d12RenderPassDepthStencilDesc
 		if useDepth && dsvPtr != 0 {
 			dsBeg := d3d12RenderPassBeginningAccess{Type: d3d12RenderPassBegPreserve}
 			if clearDepth {
@@ -738,9 +738,9 @@ func (r *Renderer) beginRenderPass(rt *gpuTex, clearColor *[4]float32, useDepth,
 				DepthEndingAccess:      d3d12RenderPassEndingAccess{Type: dsEndType},
 				StencilEndingAccess:    d3d12RenderPassEndingAccess{Type: d3d12RenderPassEndNoAccess},
 			}
-			dsArg = uintptr(unsafe.Pointer(&dsDesc))
+			dsPtr = &dsDesc
 		}
-		com5(r.cl4, slotCLBeginRenderPass, 1, uintptr(unsafe.Pointer(&rtDesc)), dsArg, 0)
+		com5(r.cl4, slotCLBeginRenderPass, 1, uintptr(unsafe.Pointer(&rtDesc)), uintptr(unsafe.Pointer(dsPtr)), 0)
 	} else {
 		com5(r.cl, slotCLOMSetRenderTargets, 1, uintptr(unsafe.Pointer(&rtvCPU)), 0, dsvPtr)
 		if clearColor != nil {

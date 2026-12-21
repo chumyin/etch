@@ -221,26 +221,30 @@ func (d *Device) initRootSigAndShaders() error {
 	// [5] DescriptorTable u0,      space1 (1 pass-local RWTexture2D UAV: ROI blur dst)
 	// [6] DescriptorTable t0..t95, space2 (96 unified Texture2D SRVs: 48 atlas + 48 images/backdrops)
 	// Static samplers: s0..s1, space0 + s0..s1, space1.
-	rngFrameSRV := d3d12DescriptorRange1{
-		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: heapFrameSRVCount,
-		BaseShaderRegister: 0, RegisterSpace: 0, Flags: d3d12DescRangeFlagDataVolatile,
+	rngs := [5]d3d12DescriptorRange1{
+		{
+			RangeType: d3d12DescRangeTypeSRV, NumDescriptors: heapFrameSRVCount,
+			BaseShaderRegister: 0, RegisterSpace: 0, Flags: d3d12DescRangeFlagDataVolatile,
+		},
+		{
+			RangeType: d3d12DescRangeTypeUAV, NumDescriptors: heapFrameUAVCount,
+			BaseShaderRegister: 0, RegisterSpace: 0, Flags: d3d12DescRangeFlagDataVolatile,
+		},
+		{
+			RangeType: d3d12DescRangeTypeSRV, NumDescriptors: 4,
+			BaseShaderRegister: 0, RegisterSpace: 1, Flags: d3d12DescRangeFlagDataVolatile,
+		},
+		{
+			RangeType: d3d12DescRangeTypeUAV, NumDescriptors: 1,
+			BaseShaderRegister: 0, RegisterSpace: 1, Flags: d3d12DescRangeFlagDataVolatile,
+		},
+		{
+			RangeType: d3d12DescRangeTypeSRV, NumDescriptors: maxTexTableSlots,
+			BaseShaderRegister: 0, RegisterSpace: 2, Flags: d3d12DescRangeFlagDescVolatile | d3d12DescRangeFlagDataVolatile,
+		},
 	}
-	rngFrameUAV := d3d12DescriptorRange1{
-		RangeType: d3d12DescRangeTypeUAV, NumDescriptors: heapFrameUAVCount,
-		BaseShaderRegister: 0, RegisterSpace: 0, Flags: d3d12DescRangeFlagDataVolatile,
-	}
-	rngPassSRV := d3d12DescriptorRange1{
-		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: 4,
-		BaseShaderRegister: 0, RegisterSpace: 1, Flags: d3d12DescRangeFlagDataVolatile,
-	}
-	rngPassUAV := d3d12DescriptorRange1{
-		RangeType: d3d12DescRangeTypeUAV, NumDescriptors: 1,
-		BaseShaderRegister: 0, RegisterSpace: 1, Flags: d3d12DescRangeFlagDataVolatile,
-	}
-	rngTexTable := d3d12DescriptorRange1{
-		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: maxTexTableSlots,
-		BaseShaderRegister: 0, RegisterSpace: 2, Flags: d3d12DescRangeFlagDescVolatile | d3d12DescRangeFlagDataVolatile,
-	}
+	var pinner runtime.Pinner
+	pinner.Pin(&rngs[0])
 	var params [7]d3d12RootParam1
 	params[0] = d3d12RootParam1{ParameterType: d3d12RootParamTypeCBV, ShaderVisibility: d3d12ShaderVisAll}
 	*(*d3d12RootDescriptor1)(unsafe.Pointer(&params[0].Data[0])) = d3d12RootDescriptor1{ShaderRegister: 0, RegisterSpace: 0}
@@ -249,19 +253,19 @@ func (d *Device) initRootSigAndShaders() error {
 	*(*d3d12RootConstants)(unsafe.Pointer(&params[1].Data[0])) = d3d12RootConstants{ShaderRegister: 1, RegisterSpace: 0, Num32BitValues: 8}
 
 	params[2] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisAll}
-	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[2].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngFrameSRV))}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[2].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngs[0]))}
 
 	params[3] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisAll}
-	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[3].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngFrameUAV))}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[3].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngs[1]))}
 
 	params[4] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisAll}
-	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[4].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngPassSRV))}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[4].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngs[2]))}
 
 	params[5] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisAll}
-	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[5].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngPassUAV))}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[5].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngs[3]))}
 
 	params[6] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisPixel}
-	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[6].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngTexTable))}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[6].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngs[4]))}
 
 	mkSamp := func(filter, reg, space uint32) d3d12StaticSamplerDesc {
 		return d3d12StaticSamplerDesc{
@@ -280,9 +284,9 @@ func (d *Device) initRootSigAndShaders() error {
 		Version: d3d12RootSigVersion1_1,
 		Desc1_1: d3d12RootSigDesc1{
 			NumParameters:     uint32(len(params)),
-			PParameters:       uintptr(unsafe.Pointer(&params[0])),
+			PParameters:       unsafe.Pointer(&params[0]),
 			NumStaticSamplers: uint32(len(samps)),
-			PStaticSamplers:   uintptr(unsafe.Pointer(&samps[0])),
+			PStaticSamplers:   unsafe.Pointer(&samps[0]),
 		},
 	}
 	var blob, errBlob uintptr
@@ -291,13 +295,7 @@ func (d *Device) initRootSigAndShaders() error {
 		uintptr(unsafe.Pointer(&blob)),
 		uintptr(unsafe.Pointer(&errBlob)),
 	)
-	runtime.KeepAlive(rngFrameSRV)
-	runtime.KeepAlive(rngFrameUAV)
-	runtime.KeepAlive(rngPassSRV)
-	runtime.KeepAlive(rngPassUAV)
-	runtime.KeepAlive(rngTexTable)
-	runtime.KeepAlive(params)
-	runtime.KeepAlive(samps)
+	pinner.Unpin()
 	var rsErrMsg string
 	if errBlob != 0 {
 		ptr := com1Ptr(errBlob, slotBlobGetPtr)
@@ -328,12 +326,11 @@ func (d *Device) initRootSigAndShaders() error {
 	csDesc := d3d12CommandSignatureDesc{
 		ByteStride: uint32(unsafe.Sizeof(indirectCmdArgsGPU{})),
 		NumArgs:    2,
-		PArgDescs:  uintptr(unsafe.Pointer(&argDescs[0])),
+		PArgDescs:  unsafe.Pointer(&argDescs[0]),
 	}
 	if hr := com5(d.dev, slotDevCreateCommandSignature, uintptr(unsafe.Pointer(&csDesc)), d.rootSig, uintptr(unsafe.Pointer(&iidID3D12CommandSignature)), uintptr(unsafe.Pointer(&d.cmdSig))); failed(hr) || d.cmdSig == 0 {
 		return hrErr("CreateCommandSignature", hr)
 	}
-	runtime.KeepAlive(argDescs)
 
 	specs := [14]struct{ name, prof string }{
 		{"cs_cull", "cs_5_1"}, {"cs_cull_spans", "cs_5_1"},
@@ -383,11 +380,10 @@ func (d *Device) initRootSigAndShaders() error {
 func (d *Device) createComputePSO(cs []byte) (uintptr, error) {
 	desc := d3d12ComputePipelineStateDesc{
 		RootSignature: d.rootSig,
-		CS:            d3d12ShaderBytecode{Ptr: uintptr(unsafe.Pointer(&cs[0])), ByteLen: uintptr(len(cs))},
+		CS:            d3d12ShaderBytecode{Ptr: unsafe.Pointer(&cs[0]), ByteLen: uintptr(len(cs))},
 	}
 	var pso uintptr
 	hr := com4(d.dev, slotDevCreateComputePipelineState, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&iidID3D12PipelineState)), uintptr(unsafe.Pointer(&pso)))
-	runtime.KeepAlive(cs)
 	if failed(hr) || pso == 0 {
 		return 0, hrErr("CreateComputePipelineState", hr)
 	}
@@ -411,8 +407,8 @@ func (d *Device) buildGraphicsPSO(vs, ps []byte, colorFmt uint32, blendMode gpu.
 	}
 	var desc d3d12GraphicsPipelineStateDesc
 	desc.RootSignature = d.rootSig
-	desc.VS = d3d12ShaderBytecode{Ptr: uintptr(unsafe.Pointer(&vs[0])), ByteLen: uintptr(len(vs))}
-	desc.PS = d3d12ShaderBytecode{Ptr: uintptr(unsafe.Pointer(&ps[0])), ByteLen: uintptr(len(ps))}
+	desc.VS = d3d12ShaderBytecode{Ptr: unsafe.Pointer(&vs[0]), ByteLen: uintptr(len(vs))}
+	desc.PS = d3d12ShaderBytecode{Ptr: unsafe.Pointer(&ps[0]), ByteLen: uintptr(len(ps))}
 	desc.BlendState.RenderTarget[0] = rtBlend
 	desc.SampleMask = 0xFFFFFFFF
 	desc.RasterizerState = d3d12RasterizerDesc{FillMode: d3d12FillModeSolid, CullMode: d3d12CullModeNone, DepthClipEnable: 1}
@@ -432,8 +428,6 @@ func (d *Device) buildGraphicsPSO(vs, ps []byte, colorFmt uint32, blendMode gpu.
 	desc.SampleCount = 1
 	var pso uintptr
 	hr := com4(d.dev, slotDevCreateGraphicsPipelineState, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&iidID3D12PipelineState)), uintptr(unsafe.Pointer(&pso)))
-	runtime.KeepAlive(vs)
-	runtime.KeepAlive(ps)
 	if failed(hr) || pso == 0 {
 		return 0, hrErr("CreateGraphicsPipelineState", hr)
 	}

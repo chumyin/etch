@@ -3,6 +3,7 @@
 package d3d12
 
 import (
+	"fmt"
 	"slices"
 	"sync"
 	"unsafe"
@@ -77,6 +78,10 @@ func createBufferResource(dev uintptr, heapType, resFlags, initState uint32, siz
 		if hr := com4(res, slotResMap, 0, 0, uintptr(unsafe.Pointer(&ptr))); failed(hr) {
 			releaseCOM(res)
 			return 0, nil, hrErr("ID3D12Resource::Map", hr)
+		}
+		if ptr == nil {
+			releaseCOM(res)
+			return 0, nil, fmt.Errorf("d3d12: ID3D12Resource::Map returned nil pointer")
 		}
 	}
 	return res, ptr, nil
@@ -338,7 +343,7 @@ func (r *cbvRing) reset(dev uintptr) {
 	r.extraRes = r.extraRes[:0]
 	if r.res == 0 {
 		res, ptr, err := createBufferResource(dev, d3d12HeapTypeUpload, d3d12ResFlagNone, d3d12ResStateGenericRead, 64<<10)
-		if err == nil {
+		if err == nil && res != 0 && ptr != nil {
 			r.res, r.ptr, r.capBytes = res, ptr, 64<<10
 			r.gpuVA = uint64(com1(res, slotResGetGPUVirtualAddr))
 		}
@@ -348,10 +353,10 @@ func (r *cbvRing) reset(dev uintptr) {
 
 func (r *cbvRing) allocWrite(dev uintptr, src unsafe.Pointer, sz uintptr) uint64 {
 	aligned := uint64((sz + cbvAlignBytes - 1) &^ (cbvAlignBytes - 1))
-	if r.res == 0 || r.off+aligned > r.capBytes {
+	if r.res == 0 || r.ptr == nil || r.off+aligned > r.capBytes {
 		newCap := max(r.capBytes*2, aligned, 64<<10)
 		res, ptr, err := createBufferResource(dev, d3d12HeapTypeUpload, d3d12ResFlagNone, d3d12ResStateGenericRead, newCap)
-		if err != nil || res == 0 {
+		if err != nil || res == 0 || ptr == nil {
 			return r.gpuVA
 		}
 		if r.res != 0 {
@@ -359,6 +364,9 @@ func (r *cbvRing) allocWrite(dev uintptr, src unsafe.Pointer, sz uintptr) uint64
 		}
 		r.res, r.ptr, r.capBytes, r.off = res, ptr, newCap, 0
 		r.gpuVA = uint64(com1(res, slotResGetGPUVirtualAddr))
+	}
+	if r.ptr == nil {
+		return r.gpuVA
 	}
 	copy(unsafe.Slice((*byte)(unsafe.Add(r.ptr, r.off)), sz), unsafe.Slice((*byte)(src), sz))
 	va := r.gpuVA + r.off
@@ -627,6 +635,7 @@ func (p *descPool) cpuAt(idx uint32) uintptr {
 func (p *descPool) gpuAt(idx uint32) uint64 {
 	return p.gpuStart + uint64(idx)*uint64(p.inc)
 }
+
 const invalidDescIdx = ^uint32(0)
 
 func (p *descPool) allocStatic() uint32 {

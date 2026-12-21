@@ -1045,7 +1045,7 @@ func (r *Renderer) Present() error {
 				r.presentDirtyRects = buildPresentDirtyRects(r.presentDirtyRects, r.dirtyPxRects, r.width, r.height)
 				if len(r.presentDirtyRects) > 0 {
 					params.DirtyRectsCount = uint32(len(r.presentDirtyRects))
-					params.PDirtyRects = uintptr(unsafe.Pointer(&r.presentDirtyRects[0]))
+					params.PDirtyRects = unsafe.Pointer(&r.presentDirtyRects[0])
 				}
 			}
 		}

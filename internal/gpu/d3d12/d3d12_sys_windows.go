@@ -139,41 +139,61 @@ func loadD3D12() error {
 }
 
 // COM vtable call helpers via c0rt (zero purego/syscall overhead in hot render loops).
+// Each helper carrying caller-supplied pointers must be annotated with //go:uintptrescapes
+// so Go moves uintptr(unsafe.Pointer(&local)) arguments to the heap and keeps them alive
+// across stack growth on entry to runtime.cgocall.
+//
+//go:uintptrescapes
 func com1(obj uintptr, slot int) uintptr { return c0rt.COMGP1(uintptr(slot*8), obj) }
+
+//go:uintptrescapes
 func com2(obj uintptr, slot int, a1 uintptr) uintptr {
 	return c0rt.COMGP2(uintptr(slot*8), obj, a1)
 }
+
+//go:uintptrescapes
 func com3(obj uintptr, slot int, a1, a2 uintptr) uintptr {
 	return c0rt.COMGP3(uintptr(slot*8), obj, a1, a2)
 }
+
+//go:uintptrescapes
 func com4(obj uintptr, slot int, a1, a2, a3 uintptr) uintptr {
 	return c0rt.COMGP4(uintptr(slot*8), obj, a1, a2, a3)
 }
+
+//go:uintptrescapes
 func com5(obj uintptr, slot int, a1, a2, a3, a4 uintptr) uintptr {
 	return c0rt.COMGP5(uintptr(slot*8), obj, a1, a2, a3, a4)
 }
+
+//go:uintptrescapes
 func com6(obj uintptr, slot int, a1, a2, a3, a4, a5 uintptr) uintptr {
 	return c0rt.COMGP6(uintptr(slot*8), obj, a1, a2, a3, a4, a5)
 }
+
+//go:uintptrescapes
 func com7(obj uintptr, slot int, a1, a2, a3, a4, a5, a6 uintptr) uintptr {
 	return c0rt.COMGP7(uintptr(slot*8), obj, a1, a2, a3, a4, a5, a6)
 }
+
+//go:uintptrescapes
 func com8(obj uintptr, slot int, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr {
 	return c0rt.COMGP8(uintptr(slot*8), obj, a1, a2, a3, a4, a5, a6, a7)
 }
 
 func comGetCPUOrGPUHandle(heap uintptr, slot int) uint64 {
 	var out uint64
-	_ = c0rt.COMGP2(uintptr(slot*8), heap, uintptr(unsafe.Pointer(&out)))
+	_ = com2(heap, slot, uintptr(unsafe.Pointer(&out)))
 	return out
 }
 
 func comGetResDesc(res uintptr) d3d12ResourceDesc {
 	var out d3d12ResourceDesc
-	_ = c0rt.COMGP2(uintptr(slotResGetDesc*8), res, uintptr(unsafe.Pointer(&out)))
+	_ = com2(res, slotResGetDesc, uintptr(unsafe.Pointer(&out)))
 	return out
 }
 
+//go:uintptrescapes
 func comClearDepthStencilView(cl uintptr, dsv uintptr, flags uint32, depth float32, stencil uint8, numRects uint32, rects uintptr) {
 	if runtime.GOARCH == "arm64" {
 		f := c0rt.Frame{
@@ -575,7 +595,7 @@ type d3d12ClearValue struct {
 
 type d3d12ShaderBytecode struct {
 	_       structs.HostLayout
-	Ptr     uintptr
+	Ptr     unsafe.Pointer
 	ByteLen uintptr
 }
 
@@ -750,7 +770,7 @@ type d3d12BarrierGroup struct {
 	_           structs.HostLayout
 	Type        uint32
 	NumBarriers uint32
-	Barriers    uintptr
+	Barriers    unsafe.Pointer
 }
 
 type d3d12RenderPassBeginningAccess struct {
@@ -832,7 +852,7 @@ type dxgiPresentParameters struct {
 	_               structs.HostLayout
 	DirtyRectsCount uint32
 	_               uint32
-	PDirtyRects     uintptr
+	PDirtyRects     unsafe.Pointer
 	PScrollRect     uintptr
 	PScrollOffset   uintptr
 }
@@ -907,10 +927,10 @@ type d3d12RootSigDesc1 struct {
 	_                 structs.HostLayout
 	NumParameters     uint32
 	_                 uint32
-	PParameters       uintptr
+	PParameters       unsafe.Pointer
 	NumStaticSamplers uint32
 	_                 uint32
-	PStaticSamplers   uintptr
+	PStaticSamplers   unsafe.Pointer
 	Flags             uint32
 	_                 uint32
 }
@@ -932,7 +952,7 @@ type d3d12CommandSignatureDesc struct {
 	_          structs.HostLayout
 	ByteStride uint32
 	NumArgs    uint32
-	PArgDescs  uintptr
+	PArgDescs  unsafe.Pointer
 	NodeMask   uint32
 	_          uint32
 }
