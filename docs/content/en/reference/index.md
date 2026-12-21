@@ -7,14 +7,14 @@ badge = "Stable 1.x"
 
 # API Reference
 
-API reference for **Etch** (`ekesti.dev/etch`) across all 32 public packages :badge[CGO_ENABLED=0]{variant="accent"} :badge[Stable 1.x]{variant="tip"}.
+API reference for **Etch** (`ekesti.dev/etch`) across all 34 public packages :badge[CGO_ENABLED=0]{variant="accent"} :badge[Stable 1.x]{variant="tip"}.
 
 For walkthroughs and mental models, start at [Getting Started](../guides/getting-started/index.md) or browse the [Conceptual Guides](#conceptual-guides).
 
 ## Reference Pages
 
 :::cards{cols=2}
-::card{title="Package Map and Import Rules" href="/reference/packages" badge="32 Pkgs" description="All 32 public packages, semantic tiers, and TestSemanticTierImportDAG rules."}
+::card{title="Package Map and Import Rules" href="/reference/packages" badge="34 Pkgs" description="All 34 public packages, semantic tiers, and TestSemanticTierImportDAG rules."}
 ::
 ::card{title="Core and UI API" href="/reference/etch-and-ui-api" badge="etch · ui" description="App lifecycle, windows, flyouts, screens, retained Root/Ctx/Node/Scope/Memo, layout, styling, input, Canvas, motion, and DevRoot."}
 ::
@@ -24,9 +24,9 @@ For walkthroughs and mental models, start at [Getting Started](../guides/getting
 ::
 ::card{title="Graphics API (gfx/*)" href="/reference/gfx-api" badge="gfx/*" description="2D geometry (gfx/geom), GPU handles and shaders (gfx/gpu), pure-Go SVG (gfx/svg), and native text shaping (gfx/text)."}
 ::
-::card{title="System and i18n API" href="/reference/sys-api" badge="sys/* · i18n" description="All 11 portable sys/* OS service packages and compiled ekesti.dev/etch/i18n localization."}
+::card{title="System and i18n API" href="/reference/sys-api" badge="sys/* · i18n" description="All 13 portable sys/* OS service packages and compiled ekesti.dev/etch/i18n localization."}
 ::
-::card{title="Native Platform API" href="/reference/native-api" badge="native/*" description="OS-scoped escape hatches for macOS (Metal, Vibrancy, Dock), Windows (Mica, JumpList), and Linux (Vulkan, DMA-BUF)."}
+::card{title="Native Platform API" href="/reference/native-api" badge="native/*" description="OS-scoped escape hatches for macOS (Metal, Liquid Glass, Dock), Windows (Mica, JumpList, D3D12/DXGI), and Linux (Vulkan, DMA-BUF)."}
 ::
 ::card{title="CLI Reference (etch)" href="/reference/cli" badge="13 Commands" description="dev, ctl, trace, build, keygen, shaders, icon, sign, notarize, package, i18n, etch.json, and ETCH_* env vars."}
 ::
@@ -123,7 +123,7 @@ Etch does **not** install `recover()` around UI builders, event handlers, `ui.Ta
 
 | Surface | Status | Notes |
 | :--- | :--- | :--- |
-| All 32 public packages | :badge[Stable 1.x]{variant="tip"} | Covers `etch`, `ui`, `ui/uitest`, `motion`, `kit` + 7 `kit/*`, `gfx/*`, `sys/*`, `native/*`, `i18n`, `cmd/etch`. Backwards-compatible within 1.x. |
+| All 34 public packages | :badge[Stable 1.x]{variant="tip"} | Covers `etch`, `ui`, `ui/uitest`, `motion`, `kit` + 7 `kit/*`, `gfx/*`, `sys/*`, `native/*`, `i18n`, `cmd/etch`. Backwards-compatible within 1.x. |
 | `native/macos.SetWindowActiveAppearance` | :badge[Caveated]{variant="warning"} | Private AppKit SPI (`_setForceMainAppearance:`) — not permitted in Mac App Store submissions. |
 | `gpu.ExternalTextureDesc.HasKeyedMutex` / `KeyedMutexKey` | :badge[Caveated]{variant="warning"} | Forward-compatibility fields; **unwired in 1.0** (D3D12 keyed-mutex sync not executed). |
 | `sys/spelling` | :badge[Caveated]{variant="warning"} | Implemented on macOS (`NSSpellChecker`); safe no-ops (`Available() == false`) on Windows and Linux. |

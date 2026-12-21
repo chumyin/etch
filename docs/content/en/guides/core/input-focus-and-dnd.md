@@ -43,6 +43,7 @@ Multiple calls to any `On*` handler on the same `Node` **chain cleanly** rather 
 | :--- | :--- | :--- |
 | `.OnClick(fn)` | `func(*ui.InputEvent)` | Fires on release when press and release resolve to a shared clickable ancestor. Check `ev.Clicks` (`1` = single click, `2` = double click, `3` = triple click). |
 | `.OnPointerDown(fn)` | `func(*ui.InputEvent)` | Fires on pointer press (`ev.Button`, `ev.Clicks`, `ev.LocalX`, `ev.LocalY`). |
+| `.OnPointerZoom(fn)` | `func(*ui.InputEvent)` | Fires on trackpad pinch-to-zoom (`ev.Scale` multiplicative factor around `1.0`, `ev.LocalX`, `ev.LocalY`, `ev.Mods`). |
 | `.OnHover(fn)` | `func(entered bool)` | Pointer enter/leave transition. (For pure visual hover styling, prefer zero-rebuild `.Interactive(...)`.) |
 | `.OnKeyDown(fn)` | `func(*ui.InputEvent)` | Bubbles from the focused node up to root (`ev.Key`, `ev.PhysicalKey`, `ev.Code`, `ev.Mods`, `ev.Repeat`). |
 | `.OnOutsidePress(fn)` | `func(*ui.InputEvent)` | Fires when a pointer press lands outside this node's subtree. |
@@ -57,7 +58,7 @@ For full lifecycle control (capture phase, move/up/cancel, wheel/scroll, key up,
 ```go [input_struct.go]
 type Input struct {
 	OnCapture, OnPointerDown, OnPointerMove, OnPointerUp, OnPointerCancel func(*InputEvent)
-	OnClick, OnScroll, OnPointerLookUp, OnKeyDown, OnKeyUp                func(*InputEvent)
+	OnClick, OnScroll, OnPointerZoom, OnPointerLookUp, OnKeyDown, OnKeyUp func(*InputEvent)
 	OnTextInput, OnCommand, OnCommandEnabled                              func(*InputEvent)
 	OnPointerHover, OnLayoutHover                                         func(entered bool, ev *InputEvent)
 	HitSlop                                                               Edge
@@ -81,7 +82,7 @@ Events follow standard **Capture (`PhaseCapture`) -> Target (`PhaseTarget`) -> B
 | `e.SetCapture()` | Captures all subsequent pointer move/up/cancel events directly to `e.currentID` until release or `e.ReleaseCapture()`—essential for sliders, splitters, and canvas brushes that drag outside their bounds. |
 | `e.ReleaseCapture()` | Explicitly releases active pointer capture. |
 | `e.LocalX`, `e.LocalY` | Coordinates in DIPs relative to the current handler node's top-left corner. |
-| `e.WindowX`, `e.WindowY`, `e.DX`, `e.DY` | Surface-space DIPs and wheel/pan deltas. |
+| `e.WindowX`, `e.WindowY`, `e.DX`, `e.DY`, `e.Scale` | Surface-space DIPs, wheel/pan deltas, and pinch-to-zoom multiplicative scale factor (`EventPointerZoom`). |
 | `e.Button`, `e.Buttons`, `e.Clicks` | Active button (`0` = primary), pressed button bitmask, and multi-click count (`2` = double-click). |
 
 ### Hit-Testing Modifiers

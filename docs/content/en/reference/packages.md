@@ -1,13 +1,13 @@
 +++
 title = "Package Map and Import Rules"
 nav_title = "Package Map"
-description = "Directory of all 32 public packages in ekesti.dev/etch, architectural tiers, and TestSemanticTierImportDAG import boundary rules."
-badge = "32 Pkgs"
+description = "Directory of all 34 public packages in ekesti.dev/etch, architectural tiers, and TestSemanticTierImportDAG import boundary rules."
+badge = "34 Pkgs"
 +++
 
 # Package Map and Import Rules
 
-Directory of all **32 public packages** in `ekesti.dev/etch` :badge[L3–L0]{variant="accent"} :badge[CGO_ENABLED=0]{variant="info"} — a strict acyclic DAG with zero `internal/*` leaks, enforced on every `go test` run by `TestSemanticTierImportDAG` and `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go).
+Directory of all **34 public packages** in `ekesti.dev/etch` :badge[L3–L0]{variant="accent"} :badge[CGO_ENABLED=0]{variant="info"} — a strict acyclic DAG with zero `internal/*` leaks, enforced on every `go test` run by `TestSemanticTierImportDAG` and `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go).
 
 ## Semantic-Tier Import DAG
 
@@ -86,19 +86,21 @@ wires = [
 | [`ekesti.dev/etch/sys/locale`](./sys-api.md#syslocale) | System | OS locale, preferred languages, region settings, change listeners. ([i18n](../guides/platform-and-system/i18n-and-localization.md)) |
 | [`ekesti.dev/etch/sys/menu`](./sys-api.md#sysmenu) | System | Declarative native menu bars and context menus, roles, accelerators, icons, live mutation. ([Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)) |
 | [`ekesti.dev/etch/sys/paths`](./sys-api.md#syspaths) | System | Standard OS dirs for config, cache, data, logs, resources, temp, user folders. ([Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
+| [`ekesti.dev/etch/sys/proxy`](./sys-api.md#sysproxy) | System | Zero-CGO OS & environment HTTP/HTTPS/SOCKS5 proxy resolver (CFNetwork, WinHTTP, GNOME/KDE). ([Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
 | [`ekesti.dev/etch/sys/shell`](./sys-api.md#sysshell) | System | Capability probes, tray, notifications, deeplinks, single-instance, login, power, network, secrets, hotkeys. ([Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
 | [`ekesti.dev/etch/sys/spelling`](./sys-api.md#sysspelling) | System | Native spell-checking, suggestions, learned words (macOS; no-op elsewhere). ([Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
 | [`ekesti.dev/etch/sys/theme`](./sys-api.md#systheme) | System | OS appearance (light/dark), accent color, high-contrast, reduced-motion, observers. ([Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
 | [`ekesti.dev/etch/sys/transfer`](./sys-api.md#systransfer) | Leaf | Zero-dep DnD and clipboard types (`Data`, `Item`, `Representation`, `Format`, `Operation`, `Offer`). ([Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)) |
 | [`ekesti.dev/etch/sys/updater`](./sys-api.md#sysupdater) | System | Ed25519-signed auto-updater with VCDIFF deltas, ETag cache, anti-rollback `Sequence`, lazy/atomic swap. ([CLI Reference](./cli.md#etch-keygen)) |
+| [`ekesti.dev/etch/sys/watch`](./sys-api.md#syswatch) | System | Zero-CGO recursive OS filesystem watcher (FSEvents, `ReadDirectoryChangesW`, `inotify`/`epoll`). ([Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
 | [`ekesti.dev/etch/i18n`](./sys-api.md#i18n) | Localization | Catalogs, interpolation, CLDR plurals, number/date/relative-time formatting, pseudo-l10n. ([i18n](../guides/platform-and-system/i18n-and-localization.md)) |
 
 ### OS Escape Hatches (`native/*`)
 
 | Package | Tier | Summary |
 | :--- | :--- | :--- |
-| [`ekesti.dev/etch/native/macos`](./native-api.md#nativemacos) | Native · macOS | `Dock`, `ActivationPolicy`, macOS `Vibrancy*` and Liquid Glass, Metal/IOSurface interop (stubs elsewhere). ([Native Platform](../guides/platform-and-system/native-platform.md)) |
-| [`ekesti.dev/etch/native/windows`](./native-api.md#nativewindows) | Native · Windows | DWM Mica/Acrylic/Tabbed `Vibrancy*`, `JumpList`, `SetThumbBar` (stubs elsewhere). ([Native Platform](../guides/platform-and-system/native-platform.md)) |
+| [`ekesti.dev/etch/native/macos`](./native-api.md#nativemacos) | Native · macOS | `Dock`, `ActivationPolicy`, macOS `Vibrancy*` and Liquid Glass (`GlassSupported`, `SetWindowGlass`), Metal/IOSurface interop (stubs elsewhere). ([Native Platform](../guides/platform-and-system/native-platform.md)) |
+| [`ekesti.dev/etch/native/windows`](./native-api.md#nativewindows) | Native · Windows | DWM Mica/Acrylic/Tabbed `Vibrancy*`, `JumpList`, `SetThumbBar`, D3D12/DXGI shared texture interop (stubs elsewhere). ([Native Platform](../guides/platform-and-system/native-platform.md)) |
 | [`ekesti.dev/etch/native/linux`](./native-api.md#nativelinux) | Native · Linux | `VulkanHandles` (`VulkanContext`), `SupportsDMABuf`, `WithVulkanQueue` (stubs elsewhere). ([Native Platform](../guides/platform-and-system/native-platform.md)) |
 
 ### Developer CLI (`cmd/*`)

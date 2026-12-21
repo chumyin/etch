@@ -210,7 +210,7 @@ See [Motion](../motion/motion.md) for full `ui.Interactive` / `ui.Visual` option
 name = "ui.MaterialNativeGlass"
 type = 'func(tint ...ui.Color) ui.Material'
 +++
-Adapts automatically to the OS surface: when `c.Env().ShowsMaterial == true` (macOS vibrancy/Liquid Glass or Windows 11 Mica/Acrylic), paints only the optional `tint` so real OS glass shines through; when `ShowsMaterial == false` (Linux, software, reduced transparency), automatically falls back to a GPU backdrop blur (`radius 20`), `1.25×` saturation boost, and an adaptive light/dark translucent glass tint.
+Adapts automatically to the OS surface: when `c.Env().ShowsMaterial == true` (macOS vibrancy/Liquid Glass or Windows 11 Mica/Acrylic), emits a compositor vibrancy layer (carrying `Clarity()` and `Interactive()` for macOS 26+ `NSGlassEffectView`) and paints only the optional `tint` so real OS glass shines through; when `ShowsMaterial == false` (Linux, software, reduced transparency), automatically falls back to a GPU backdrop blur (`radius 20`, `1.25×` saturation for `GlassClarityRegular`; `radius 8`, `1.10×` saturation for `GlassClarityClear`) and an adaptive light/dark translucent tint. Chain `.WithClarity(ui.GlassClarityClear)`, `.WithInteractive(true)`, and `.WithTint(c)` cleanly by value (88-byte struct, 0 allocs).
 ::
 
 ::param-field
@@ -230,9 +230,9 @@ Renders a custom fragment shader directly as the node's surface. Accepts either 
 ::
 
 ```go [materials.go]
-// 1. Adaptive glass sidebar panel:
+// 1. Adaptive Liquid Glass toolbar (clear + interactive on macOS 26+, GPU frosted fallback elsewhere):
 ui.Col(c).W(ui.Px(240)).H(ui.Fill).
-	Material(ui.MaterialNativeGlass()).
+	Material(ui.MaterialNativeGlass().WithClarity(ui.GlassClarityClear).WithInteractive(true)).
 	PadAll(12).Body(func() {
 		SidebarNav(c)
 	})

@@ -337,3 +337,56 @@ if spelling.Available() {
 	_ = spelling.CorrectsAutomatically()
 }
 ```
+
+## 5. Recursive File Watcher (`sys/watch`)
+
+`ekesti.dev/etch/sys/watch` provides zero-CGO recursive directory watching with zero idle wakeups across desktop platforms:
+
+- **macOS**: CoreServices `FSEvents` bound via `purego` on a dedicated serial `libdispatch` queue (one stream per watcher, no per-directory FDs).
+- **Windows**: Overlapped `ReadDirectoryChangesW` (`watchSubTree=true`) with `CancelIoEx` immediate cancellation.
+- **Linux**: Recursive `inotify` multiplexed with `epoll` and an `eventfd` wakeup descriptor, automatically watching newly created/moved-in subdirectories and returning `watch.ErrWatchLimit` on `ENOSPC`/`EMFILE`.
+
+```go [watch.go]
+import (
+	"context"
+	"path/filepath"
+	"time"
+
+	"ekesti.dev/etch/sys/watch"
+)
+
+w, err := watch.Open(ctx, []string{projectDir},
+	watch.WithLatency(50*time.Millisecond),
+	watch.WithIgnore(func(path string, isDir bool) bool {
+		return isDir && filepath.Base(path) == ".git"
+	}),
+)
+if err != nil {
+	return err
+}
+defer w.Close()
+
+for ev := range w.Events() {
+	if ev.Overflow {
+		rescan(ev.Path)
+		continue
+	}
+	handleChange(ev.Path, ev.Op)
+}
+```
+
+## 6. System HTTP Proxy Resolver (`sys/proxy`)
+
+`ekesti.dev/etch/sys/proxy` resolves HTTP, HTTPS, and SOCKS5 proxies without CGO. Process environment variables (`NO_PROXY`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, case-insensitive) take precedence; when unset, it queries native OS settings (macOS `CFNetworkCopySystemProxySettings`, Windows WinHTTP IE/WPAD/PAC and static per-scheme proxy strings, Linux GNOME `gsettings` and KDE `kioslaverc`).
+
+```go [proxy.go]
+import (
+	"net/http"
+
+	"ekesti.dev/etch/sys/proxy"
+)
+
+client := &http.Client{
+	Transport: proxy.Transport(), // clones http.DefaultTransport with Proxy: proxy.FromRequest
+}
+```

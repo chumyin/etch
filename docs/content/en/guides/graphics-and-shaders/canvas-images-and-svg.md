@@ -136,6 +136,8 @@ Every surface owns an `ImageCache` capped at **128 MiB** (`DefaultImageCacheBudg
 | :--- | :--- | :--- |
 | `UploadImage` | `(img image.Image) (gpu.ImageHandle, error)` | Converts to premultiplied RGBA8 (zero-copy fast path for packed `*image.RGBA` at `(0,0)`). |
 | `UploadImageBytes` | `(w, h int, data []byte, fmt gpu.TextureFormat) (gpu.ImageHandle, error)` | Tightly packed `RGBA8Premul`/`BGRA8Premul` (`len(data) == w*h*4`). |
+| `UpdateImage` | `(h gpu.ImageHandle, img image.Image) error` | Replaces pixels of an existing handle in place (same dimensions & RGBA8Premul) with zero GPU texture reallocation or L2 rebuilds; marks the surface dirty and wakes rendering. |
+| `UpdateImageBytes` | `(h gpu.ImageHandle, w, hgt int, data []byte, fmt gpu.TextureFormat) error` | Replaces tightly packed pixel bytes of an existing handle in place (same dimensions & format) across Metal, Vulkan, D3D12, and Software without changing `h`. |
 | `DeleteImage` | `(h gpu.ImageHandle) bool` | Frees handle slot from `ImageCache`. |
 
 ::callout{type="warning" title="Two UploadImage lifecycle traps"}

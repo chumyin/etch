@@ -191,7 +191,7 @@ type WindowOptions struct {
 	MinWidth, MinHeight, MaxWidth, MaxHeight int; Maximized, FullScreen bool
 	Frameless bool; TitleBarStyle TitleBarStyle; TrafficLightPosition *Point
 	TitleBarHeight int; HideWindowButtons, AutoHideMenuBar bool; CornerRadius int; DisableShadow bool
-	Transparent bool; BackgroundColor string; Vibrancy Vibrancy; VibrancyTint string; Opacity *float64
+	Transparent bool; BackgroundColor string; Vibrancy Vibrancy; VibrancyTint string; VibrancyInteractive bool; Opacity *float64
 	Hidden, ConsumeActivationClick, DisableResize, DisableMove bool
 	DisableMinimize, DisableMaximize, DisableClose, DisableFullScreen bool
 	AlwaysOnTop, SkipTaskbar, IgnoreMouseEvents bool; Parent *Window; Modal, Panel bool
@@ -217,7 +217,7 @@ type Window interface { // concrete *Window
 	SetSkipTaskbar(bool); SetVisibleOnAllWorkspaces(bool); SetContentProtection(bool); SetAutoHideMenuBar(bool)
 	// Appearance, Chrome, Input, DnD & Rendering:
 	Title() string; SetTitle(string); SetBackgroundColor(string) error
-	SetVibrancy(Vibrancy); SetVibrancyTint(string) error; Opacity() float64; SetOpacity(float64)
+	SetVibrancy(Vibrancy); SetVibrancyTint(string) error; SetVibrancyInteractive(bool); Opacity() float64; SetOpacity(float64)
 	HasShadow() bool; SetHasShadow(bool); SetIcon(png []byte) error; SetWindowButtonsTheme(WindowButtonsTheme)
 	SetDocumentEdited(bool); IsDocumentEdited() bool; SetRepresentedFile(string); RepresentedFile() string
 	SetProgressBar(ProgressBar); IgnoresMouseEvents() bool; SetIgnoreMouseEvents(bool)
@@ -431,6 +431,8 @@ func (v *Root) Announce(msg string)
 func (v *Root) Alert(msg string)
 func (v *Root) UploadImage(img image.Image) (gpu.ImageHandle, error)
 func (v *Root) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error)
+func (v *Root) UpdateImage(h gpu.ImageHandle, img image.Image) error
+func (v *Root) UpdateImageBytes(h gpu.ImageHandle, w, hgt int, data []byte, format gpu.TextureFormat) error
 func (v *Root) DeleteImage(h gpu.ImageHandle) bool
 func (v *Root) RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, error)
 func (v *Root) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error)
@@ -631,9 +633,11 @@ func FilterSaturate(factor float32) Filter; func FilterBrightness(factor float32
 func FilterContrast(factor float32) Filter; func FilterGrayscale(amount float32) Filter
 
 type MaterialKind uint8 // MaterialKindNone, MaterialKindNativeGlass, MaterialKindFrosted, MaterialKindShader
+type GlassClarity uint8 // GlassClarityRegular, GlassClarityClear
 type Material struct { Kind MaterialKind; Tint Color; BlurRadius, Saturation float32; Shader gpu.MaterialHandle; Uniforms [3][4]float32 }
 func MaterialNativeGlass(tint ...Color) Material; func MaterialFrosted(blur float32, tint Color) Material
 func MaterialShader(shader gpu.ShaderSource, uniforms ...[3][4]float32) Material
+// Material methods: Clarity() GlassClarity; WithClarity(GlassClarity) Material; Interactive() bool; WithInteractive(bool) Material; WithTint(Color) Material
 
 type Visual struct { /* unexported; immutable value type — always assign return value */ }
 // Visual methods: Bg(Color), Fg(Color), Border(Border), Opacity(float32), Scale(float32), ScaleXY(sx, sy float32),
@@ -675,14 +679,14 @@ type SelectableOpts struct { SelectionColor Color; OnCopy func(selected string);
 #### Input, Focus, Shortcuts, DnD, IME and Accessibility
 
 ```go [ui_input_focus_a11y.go]
-type EventKind uint8   // EventPointerMove/Down/Up/Cancel/Leave/Scroll/LookUp, EventKeyDown/Up,
+type EventKind uint8   // EventPointerMove/Down/Up/Cancel/Leave/Scroll/Zoom/LookUp, EventKeyDown/Up,
                        // EventTextInput, EventCommand, EventCommandEnabled
 type EventPhase uint8  // PhaseCapture, PhaseTarget, PhaseBubble
 type HoverSource uint8 // HoverPointer, HoverLayout
 
 type InputEvent struct {
 	Phase EventPhase; Target, Current NodeKey; Kind EventKind
-	LocalX, LocalY, WindowX, WindowY, DX, DY float32
+	LocalX, LocalY, WindowX, WindowY, DX, DY, Scale float32
 	Button, Clicks int; Buttons uint8; Pointer input.PointerKind
 	Key, PhysicalKey input.Key; Code input.KeyCode; Mods input.Modifiers
 	Repeat, Precise, Momentum bool; Text string
@@ -692,7 +696,7 @@ type InputEvent struct {
 
 type Input struct {
 	OnCapture, OnPointerDown, OnPointerMove, OnPointerUp, OnPointerCancel func(*InputEvent)
-	OnClick, OnScroll, OnPointerLookUp, OnKeyDown, OnKeyUp func(*InputEvent)
+	OnClick, OnScroll, OnPointerZoom, OnPointerLookUp, OnKeyDown, OnKeyUp func(*InputEvent)
 	OnTextInput, OnCommand, OnCommandEnabled func(*InputEvent)
 	OnPointerHover, OnLayoutHover func(entered bool, ev *InputEvent)
 	HitSlop Edge; Opaque, PassThrough, PreserveFocus bool; CustomHit func(localX, localY float32) bool
@@ -732,7 +736,7 @@ type AccessProvider interface {
 type AccessFocusedProvider interface { AccessFocusedChild() (index int, ok bool) }
 
 // Node Input, Focus, DnD, IME & Access methods (return Node):
-// Input: Input(Input), OnClick/OnPointerDown/OnKeyDown/OnOutsidePress(func(*InputEvent)),
+// Input: Input(Input), OnClick/OnPointerDown/OnPointerZoom/OnKeyDown/OnOutsidePress(func(*InputEvent)),
 //   OnHover(func(bool)), Cursor(input.Cursor), HitSlop(Edge), Opaque(), PassThrough(),
 //   PassThroughSubtree(...bool), DragWindow(), Disabled(bool), SetInvalid(bool)
 // Focus & IME: Focusable(), Focus(FocusNode), TabIndex(int), PreserveFocus(),

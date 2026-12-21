@@ -11,8 +11,8 @@ OS-scoped escape hatches :badge[native/*]{variant="warning"} :badge[CGO_ENABLED=
 
 | Package | Key Symbols |
 | :--- | :--- |
-| [`native/macos`](#nativemacos) | `Dock`, `ActivationPolicy`, `Vibrancy*`, `MetalDevice`, `CreateIOSurface*` |
-| [`native/windows`](#nativewindows) | `VibrancyMica`, `VibrancyAcrylic`, `VibrancyTabbed`, `JumpList`, `SetThumbBar` |
+| [`native/macos`](#nativemacos) | `Dock`, `ActivationPolicy`, `Vibrancy*`, `GlassOptions`, `SetWindowGlass`, `GlassSupported`, `MetalDevice`, `CreateIOSurface*` |
+| [`native/windows`](#nativewindows) | `VibrancyMica`, `VibrancyAcrylic`, `VibrancyTabbed`, `JumpList`, `SetThumbBar`, `D3D12Handles`, `CreateSharedTexture*` |
 | [`native/linux`](#nativelinux) | `VulkanHandles`, `SupportsDMABuf`, `WithVulkanQueue` |
 
 ## `native/macos`
@@ -39,13 +39,16 @@ func CreateIOSurfaceRGBA(w, h int) uintptr; func CreateIOSurfaceBGRA(w, h int) u
 func IOSurfaceInUse(surface uintptr) bool; func ReleaseIOSurface(surface uintptr)
 type Vibrancy = etch.Vibrancy // VibrancyNone, Window, Content, Sidebar, Header, Titlebar, UnderWindow, UnderPage,
                               // Menu, Popover, HUD, Sheet, Tooltip, Selection, FullScreenUI, Glass, GlassClear
+type GlassOptions struct { Clear, Interactive bool; Tint string }
+func GlassSupported() bool
+func SetWindowGlass(w *etch.Window, opts GlassOptions) error
 ```
 
 ## `native/windows`
 
 `ekesti.dev/etch/native/windows` · :badge[Windows · Stubs Elsewhere]{variant="warning"} · [Native Platform](../guides/platform-and-system/native-platform.md)
 
-Windows taskbar `JumpList`, thumbnail toolbar buttons (`SetThumbBar`), and DWM Mica/Acrylic/Tabbed vibrancy constants (safe stubs elsewhere).
+Windows taskbar `JumpList`, thumbnail toolbar buttons (`SetThumbBar`), DWM Mica/Acrylic/Tabbed vibrancy constants, and zero-CGO Direct3D 12 / DXGI shared texture interop (safe stubs elsewhere).
 
 ```go [native_windows.go]
 var JumpList = &JumpListController{} // Supported() bool, SetTasks([]JumpListTask) error, Tasks() []JumpListTask
@@ -53,6 +56,18 @@ type JumpListTask struct { Title, Description, Path string; Args []string; Worki
 type ThumbButton struct { Icon []byte; ToolTip string; Disabled, Hidden bool; Click func(*ThumbButton, *etch.Window) }
 func SetThumbBar(win *etch.Window, buttons []ThumbButton) error
 type Vibrancy = etch.Vibrancy // VibrancyNone, VibrancyMica ("mica"), VibrancyAcrylic ("acrylic"), VibrancyTabbed ("tabbed")
+
+type D3D12Context struct { Device, CommandQueue, Adapter, Factory uintptr }
+type SharedTexture struct {
+	Resource, SharedHandle, AuxHandle uintptr
+	Width, Height                     int
+	Format                            gpu.TextureFormat
+} // Valid() bool; ExternalTextureDesc() gpu.ExternalTextureDesc
+func D3D12Device() uintptr; func D3D12CommandQueue() uintptr
+func D3D12Handles() (D3D12Context, bool)
+func CreateSharedTextureBGRA(width, height int) SharedTexture
+func CreateSharedTextureRGBA(width, height int) SharedTexture
+func ReleaseSharedTexture(tex SharedTexture)
 ```
 
 ## `native/linux`

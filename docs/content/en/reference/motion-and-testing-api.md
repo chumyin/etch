@@ -409,6 +409,7 @@ func (tv *TestRoot) DoubleClick(n Node)
 func (tv *TestRoot) DoubleClickAt(x, y float64)
 func (tv *TestRoot) Drag(fromX, fromY, toX, toY float64)
 func (tv *TestRoot) Scroll(x, y, dx, dy float64)
+func (tv *TestRoot) Zoom(x, y, scale float64, mods ...input.Modifiers) EventOutcome
 func (tv *TestRoot) LookUp(x, y float64)
 
 // Keyboard, Focus & Text Input:

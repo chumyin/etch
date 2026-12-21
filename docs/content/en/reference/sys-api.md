@@ -1,13 +1,13 @@
 +++
 title = "System Services and i18n API Reference"
 nav_title = "System and i18n"
-description = "Symbol reference for all 11 portable sys/* packages and ekesti.dev/etch/i18n localization."
+description = "Symbol reference for all 13 portable sys/* packages and ekesti.dev/etch/i18n localization."
 badge = "sys/* · i18n"
 +++
 
 # System Services and i18n API Reference
 
-Symbol reference for all 11 portable system packages (`sys/*`) :badge[System]{variant="info"} and compiled localization (`i18n`) :badge[i18n]{variant="tip"}.
+Symbol reference for all 13 portable system packages (`sys/*`) :badge[System]{variant="info"} and compiled localization (`i18n`) :badge[i18n]{variant="tip"}.
 
 | Package | Tier | Key Symbols |
 | :--- | :--- | :--- |
@@ -17,11 +17,13 @@ Symbol reference for all 11 portable system packages (`sys/*`) :badge[System]{va
 | [`sys/locale`](#syslocale) | System | `Locale`, `IsRTL`, `Languages`, `CurrentRegion`, `SetLocale`, `OnLocaleChanged` |
 | [`sys/menu`](#sysmenu) | System | `Menu`, `MenuItem`, `MenuRole`, `SetAppMenu`, `SetWindowMenu`, `PopupAt` |
 | [`sys/paths`](#syspaths) | System | `Name`, `Get`, `Set` |
+| [`sys/proxy`](#sysproxy) | System | `Resolve`, `FromRequest`, `Transport` |
 | [`sys/shell`](#sysshell) | System | `OpenExternal`, `Tray`, `Notification`, `GlobalShortcut`, `Power`, `Network`, `Secrets` |
 | [`sys/spelling`](#sysspelling) | System | `Available`, `Check`, `Guesses`, `Correction`, `LearnWord`, `Predict` |
 | [`sys/theme`](#systheme) | System | `Mode`, `IsDark`, `SetSource`, `Preferences`, `WindowButtons`, `OnUpdated` |
 | [`sys/transfer`](#systransfer) | Leaf | `Format`, `Operation`, `Representation`, `Bytes`, `Lazy`, `Item`, `Data`, `DragOptions` |
 | [`sys/updater`](#sysupdater) | System | `Default`, `New`, `Client`, `Options`, `Availability`, `CheckOptions`, `Update`, `Source` |
+| [`sys/watch`](#syswatch) | System | `Open`, `Watcher`, `Event`, `Op`, `WithLatency`, `WithBufferSize`, `WithIgnore`, `ErrWatchLimit` |
 | [`i18n`](#i18n) | Localization | `Locale`, `T`, `Text`, `Plural`, `FormatInt`, `FormatNumber`, `FormatDate`, `FormatRelativeTime` |
 
 ## `sys/clipboard`
@@ -199,6 +201,18 @@ Resolves and overrides OS-standard application and user directories.
 type Name string // Home, AppData, UserData, Cache, Logs, Resources, Temp, Exe, Desktop, Documents, Downloads, Music, Pictures, Videos
 func Get(name Name) (string, error)
 func Set(name Name, path string)
+```
+
+## `sys/proxy`
+
+`ekesti.dev/etch/sys/proxy` · :badge[System]{variant="info"} :badge[Goroutine-Safe]{variant="tip"} · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
+
+Zero-CGO HTTP, HTTPS, and SOCKS5 proxy resolver. Honors `NO_PROXY` / `no_proxy` and `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` environment variables first, then falls back to OS system proxy settings (macOS `CFNetworkCopySystemProxySettings`, Windows WinHTTP IE/WPAD/PAC and static per-scheme rules, Linux GNOME `gsettings` and KDE `kioslaverc`).
+
+```go [sys_proxy.go]
+func Resolve(ctx context.Context, target *url.URL) (*url.URL, error)
+func FromRequest(req *http.Request) (*url.URL, error) // matches http.Transport.Proxy
+func Transport() *http.Transport                      // http.DefaultTransport clone with Proxy: FromRequest
 ```
 
 ## `sys/shell`
@@ -389,6 +403,44 @@ type Update struct {
 	RequiresManualUpdate bool; Sources []string
 }
 // NotesFor(locale string) string; Install(ctx context.Context, progress func(downloaded, total int64)) error
+```
+
+## `sys/watch`
+
+`ekesti.dev/etch/sys/watch` · :badge[System]{variant="info"} :badge[Goroutine-Safe]{variant="tip"} · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
+
+Zero-CGO recursive OS filesystem watcher with zero idle wakeups: CoreServices FSEvents on macOS (single serial libdispatch queue), overlapped `ReadDirectoryChangesW` with `CancelIoEx` on Windows, and recursive `inotify` + `epoll` + `eventfd` on Linux.
+
+```go [sys_watch.go]
+var (
+	ErrWatchLimit  error // OS watch or FD limit reached (e.g. ENOSPC / EMFILE)
+	ErrUnsupported error // platform has no native backend
+)
+
+type Op uint32 // Has(Op) bool; String() string
+const (
+	OpCreate Op = 1 << iota
+	OpWrite
+	OpRemove
+	OpRename
+	OpChmod
+	OpOverflow
+)
+
+type Event struct {
+	Path     string // cleaned absolute path (or affected root/dir on Overflow)
+	Op       Op
+	IsDir    bool
+	Overflow bool   // notifications dropped; rescan Path
+}
+
+type Option func(*config)
+func WithLatency(d time.Duration) Option
+func WithBufferSize(n int) Option
+func WithIgnore(fn func(path string, isDir bool) bool) Option
+
+func Open(ctx context.Context, roots []string, opts ...Option) (*Watcher, error)
+// *Watcher methods: Events() <-chan Event; Err() error; Close() error
 ```
 
 ## `i18n`

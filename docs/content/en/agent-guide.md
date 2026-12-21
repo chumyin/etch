@@ -43,16 +43,18 @@ import (
 	"ekesti.dev/etch/sys/locale"    // OS locale, preferred languages, change listeners
 	"ekesti.dev/etch/sys/menu"      // SetAppMenu, NewMenu, MenuItem, Role*, accelerators
 	"ekesti.dev/etch/sys/paths"     // Get(paths.AppData/UserData/Cache/Logs/Resources/Temp/Home)
+	"ekesti.dev/etch/sys/proxy"     // OS & env HTTP/HTTPS/SOCKS5 proxy resolver (Resolve, FromRequest, Transport)
 	"ekesti.dev/etch/sys/shell"     // Tray, notifications, deeplinks, single-instance, keychain, hotkeys
 	"ekesti.dev/etch/sys/spelling"  // OS spell-check (macOS; no-op elsewhere)
 	"ekesti.dev/etch/sys/theme"     // OS light/dark, accent, SetSource(System|Light|Dark)
 	"ekesti.dev/etch/sys/transfer"  // Data, Item, TextData, URLData, FileData, Lazy
 	"ekesti.dev/etch/sys/updater"   // Signed, resumable, delta-capable self-updates
+	"ekesti.dev/etch/sys/watch"     // Recursive native OS file watcher (FSEvents, ReadDirectoryChangesW, inotify)
 	"ekesti.dev/etch/i18n"          // compiled message catalogs, plurals, formatting, pseudo-l10n
 
 	// OS escape hatches (compile safely as stubs on other OSes)
-	"ekesti.dev/etch/native/macos"   // Dock, Vibrancy/Liquid Glass, Metal/IOSurface
-	"ekesti.dev/etch/native/windows" // DWM Mica/Acrylic, JumpList, ThumbBar
+	"ekesti.dev/etch/native/macos"   // Dock, Vibrancy/Liquid Glass (SetWindowGlass), Metal/IOSurface
+	"ekesti.dev/etch/native/windows" // DWM Mica/Acrylic, JumpList, ThumbBar, D3D12/DXGI shared textures
 	"ekesti.dev/etch/native/linux"   // VulkanHandles, SupportsDMABuf, WithVulkanQueue
 )
 ```

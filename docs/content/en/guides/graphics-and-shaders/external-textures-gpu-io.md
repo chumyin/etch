@@ -186,6 +186,22 @@ nextHandle, err := root.UpdateTexture(texHandle, gpu.ExternalTextureDesc{
 })
 ```
 ::
+::tab{label="Windows D3D12 / DXGI" value="d3d12" badge="D3D12"}
+```go [video_dxgi_windows.go]
+import (
+	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/native/windows"
+)
+
+shared := windows.CreateSharedTextureBGRA(width, height)
+defer windows.ReleaseSharedTexture(shared)
+
+desc := shared.ExternalTextureDesc() // ExternalHandleDXGIShared + BackendD3D12 + stable AuxHandle
+desc.SyncFence = sharedFenceHandle
+desc.SyncValue = frameFenceValue
+tex, err := root.RegisterTexture(desc)
+```
+::
 ::tab{label="Portable CPU Buffer" value="software" badge="Cross-Platform"}
 ```go [video_cpu_buffer.go]
 tex, err := c.Resources().RegisterTexture(gpu.ExternalTextureDesc{

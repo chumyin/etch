@@ -59,15 +59,24 @@ dims = [
 | :--- | :--- | :--- |
 | **Window Areas** (`NSVisualEffectView`) | `VibrancyNone`, `VibrancyWindow`, `VibrancyContent`, `VibrancySidebar`, `VibrancyHeader`, `VibrancyTitlebar`, `VibrancyUnderWindow`, `VibrancyUnderPage` | Translucent AppKit materials behind window regions. `VibrancyUnderWindow` and `VibrancyUnderPage` are macOS-specific. |
 | **Transient UI** (`NSVisualEffectView`) | `VibrancyMenu`, `VibrancyPopover`, `VibrancyHUD`, `VibrancySheet`, `VibrancyTooltip`, `VibrancySelection`, `VibrancyFullScreenUI` | Floating panels, menus, tooltips, and fullscreen HUDs. |
-| **Liquid Glass** (`NSGlassEffectView`, macOS 26+) | `VibrancyGlass`, `VibrancyGlassClear` | Frosted/edge-refracted glass with lit rim (`VibrancyGlass` for bars/panels; `VibrancyGlassClear` over media). |
+| **Liquid Glass** (`NSGlassEffectView`, macOS 26+) | `VibrancyGlass`, `VibrancyGlassClear` | Frosted/edge-refracted glass with lit rim (`VibrancyGlass` for bars/panels; `VibrancyGlassClear` over media). Configure clarity, tint, and interactivity via `macos.SetWindowGlass(win, macos.GlassOptions{Clear, Interactive, Tint})` or `etch.WindowOptions.VibrancyInteractive` / `win.SetVibrancyInteractive(bool)`. Probe runtime availability with `macos.GlassSupported()`. |
 
 ```go [macos_vibrancy.go]
 win, err := etch.NewWindow(etch.WindowOptions{
-	Title:        "Inspector",
-	Transparent:  true,
-	Vibrancy:     macos.VibrancySidebar,
-	VibrancyTint: "rgba(30, 30, 40, 0.15)",
+	Title:               "Inspector",
+	Transparent:         true,
+	Vibrancy:            macos.VibrancyGlass,
+	VibrancyInteractive: true,
+	VibrancyTint:        "rgba(30, 30, 40, 0.15)",
 })
+
+if macos.GlassSupported() {
+	_ = macos.SetWindowGlass(win, macos.GlassOptions{
+		Clear:       true,
+		Interactive: true,
+		Tint:        "#204060",
+	})
+}
 ```
 
 ### Dock Control and Activation Policy
@@ -236,6 +245,30 @@ title = "ThumbBar constraints"
 - Requires **1 to 7 buttons**; returns `etch.ErrWindowClosed` if `win` is nil or destroyed.
 - **Button count is fixed after the first call** (`ITaskbarList3` limit); later calls with the same slice length update items in place.
 ::
+
+### Zero-Copy Direct3D 12 and DXGI Shared Texture Interop
+
+Active on `windows && (amd64 || arm64)`; returns zero values / `false` elsewhere.
+
+| Symbol | Signature | Behavior |
+| :--- | :--- | :--- |
+| `windows.D3D12Device` | `D3D12Device() uintptr` | Shared `ID3D12Device*` (`0` if unavailable). |
+| `windows.D3D12CommandQueue` | `D3D12CommandQueue() uintptr` | Shared direct `ID3D12CommandQueue*`. |
+| `windows.D3D12Handles` | `D3D12Handles() (D3D12Context, bool)` | Returns `Device`, `CommandQueue`, `Adapter` (`IDXGIAdapter1*`), and `Factory` (`IDXGIFactory4*`). |
+| `windows.CreateSharedTextureBGRA` | `CreateSharedTextureBGRA(width, height int) SharedTexture` | Allocates a shared BGRA8 D3D12 Texture2D + NT DXGI shared `HANDLE` and stable `AuxHandle`. |
+| `windows.CreateSharedTextureRGBA` | `CreateSharedTextureRGBA(width, height int) SharedTexture` | Allocates a shared RGBA8 D3D12 Texture2D + NT DXGI shared `HANDLE` and stable `AuxHandle`. |
+| `windows.ReleaseSharedTexture` | `ReleaseSharedTexture(tex SharedTexture)` | Closes `SharedHandle` and releases the `ID3D12Resource` COM reference. |
+
+```go [windows_d3d12.go]
+if d3d, ok := windows.D3D12Handles(); ok {
+	_ = d3d.Device // ID3D12Device*
+	tex := windows.CreateSharedTextureBGRA(1920, 1080)
+	defer windows.ReleaseSharedTexture(tex)
+	if tex.Valid() {
+		// Import via ui.Resources.RegisterTexture(tex.ExternalTextureDesc())
+	}
+}
+```
 
 ## 3. Linux (`native/linux`)
 

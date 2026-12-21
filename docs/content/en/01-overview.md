@@ -40,7 +40,7 @@ Start with [llms.txt](https://github.com/ekesti/etch/blob/main/llms.txt) and the
 ::
 ::card{title="Tooling and Testing" href="/guides/tooling-and-testing" description="Live reload, DevTools (F12), etch ctl probing, headless ui/uitest, and troubleshooting."}
 ::
-::card{title="API Reference" href="/reference" description="Package map, exported Go signatures across all 32 public packages, and CLI reference."}
+::card{title="API Reference" href="/reference" description="Package map, exported Go signatures across all 34 public packages, and CLI reference."}
 ::
 :::
 
