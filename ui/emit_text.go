@@ -168,7 +168,7 @@ func textShadeForColor(col [4]float32) uint8 {
 	)
 }
 
-func (v *Root) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade uint8, lineSeq uint32) []scene.GlyphPosInput {
+func (v *Root) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, oy, lineBaseY, rasterScale float32, snapY bool, shade uint8, lineSeq uint32) []scene.GlyphPosInput {
 	img := textbridge.GlyphRetainedLocked(v.textSys, g.Font, g.ID, rasterScale, shade, false)
 	if !img.OK || img.W == 0 || img.H == 0 {
 		return buf
@@ -182,12 +182,16 @@ func (v *Root) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g t
 	if img.Colored {
 		flags |= uint16(scene.FlagColorEmoji)
 	}
+	baseY := lineBaseY + line.GlyphY(g)
+	if snapY && rasterScale > 0 {
+		baseY = float32(math.Floor(float64((oy+baseY)*rasterScale)+0.5))/rasterScale - oy
+	}
 	localX := g.X + img.Left/rasterScale
-	localY := lineBaseY + line.GlyphY(g) + img.Top/rasterScale
+	localY := baseY + img.Top/rasterScale
 	return append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
 }
 
-func (v *Root) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, lineBaseY, rasterScale float32, shade uint8, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
+func (v *Root) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, oy, lineBaseY, rasterScale float32, snapY bool, shade uint8, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
 	for gi := range line.Glyphs {
 		g := line.Glyphs[gi]
 		if g.Object || g.Font == nil {
@@ -199,7 +203,7 @@ func (v *Root) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line
 				continue
 			}
 		}
-		buf = v.appendGlyphLocked(buf, line, g, lineBaseY, rasterScale, shade, lineSeq)
+		buf = v.appendGlyphLocked(buf, line, g, oy, lineBaseY, rasterScale, snapY, shade, lineSeq)
 	}
 	return buf
 }
@@ -210,18 +214,19 @@ type glyphRunSession struct {
 	ox, oy, rasterScale float32
 	col                 [4]float32
 	shade               uint8
+	snapY               bool
 	vectorMode          bool
 }
 
 func (v *Root) beginGlyphRun(fontSize, ox, oy float32, col [4]float32, inDynScale bool) glyphRunSession {
-	_, rasterScale, vectorMode := v.resolveGlyphRenderMode(fontSize, inDynScale)
+	surfScale, rasterScale, vectorMode := v.resolveGlyphRenderMode(fontSize, inDynScale)
 	v.glyphCurveCmds = v.glyphCurveCmds[:0]
 	textbridge.Lock(v.textSys)
-	return glyphRunSession{v: v, buf: v.glyphInputScratch[:0], ox: ox, oy: oy, rasterScale: rasterScale, col: col, shade: textShadeForColor(col), vectorMode: vectorMode}
+	return glyphRunSession{v: v, buf: v.glyphInputScratch[:0], ox: ox, oy: oy, rasterScale: rasterScale, col: col, shade: textShadeForColor(col), snapY: surfScale == rasterScale && !vectorMode, vectorMode: vectorMode}
 }
 
 func (g *glyphRunSession) addLine(line *text.Line, lineBaseY float32, lineSeq uint32) {
-	g.buf = g.v.appendLineGlyphsLocked(g.buf, line, lineBaseY, g.rasterScale, g.shade, g.vectorMode, lineSeq)
+	g.buf = g.v.appendLineGlyphsLocked(g.buf, line, g.oy, lineBaseY, g.rasterScale, g.snapY, g.shade, g.vectorMode, lineSeq)
 }
 
 func (g *glyphRunSession) finish() {
@@ -298,6 +303,7 @@ func (v *Root) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 
 	firstItem = uint32(v.enc.ItemCount())
 	surfScale, rasterScale, vectorMode := v.resolveGlyphRenderMode(layout.Params.Style.Size, inDynScale)
+	snapY := surfScale == rasterScale && !vectorMode
 
 	spanForCluster := func(cl int) int {
 		for i, r := range spanRanges {
@@ -359,7 +365,7 @@ func (v *Root) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 						continue
 					}
 				}
-				buf = v.appendGlyphLocked(buf, line, g, 0, rasterScale, runShade, uint32(li))
+				buf = v.appendGlyphLocked(buf, line, g, oy, 0, rasterScale, snapY, runShade, uint32(li))
 			}
 		}
 		textbridge.Unlock(v.textSys)

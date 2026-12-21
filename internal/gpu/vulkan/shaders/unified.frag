@@ -387,18 +387,33 @@ void main() {
         uint page = uint(max(it.extra0, 0.0));
         uint aKind = (it.kind >> 24u) & 0xFFu;
         bool isEmoji = ((flags & FLAG_COLOR_EMOJI) != 0u) || (aKind == 2u);
+        float sc = 1.0;
+        vec2 glyphDelta = vec2(0.0);
         if (kind == KIND_GLYPH_RUN) {
             uvec2 gi = glyphInsts[floatBitsToUint(it.param.x) + subIdx];
             float dxQ4 = float(bitfieldExtract(int(gi.x), 0, 16));
             float dyQ4 = float(bitfieldExtract(int(gi.x), 16, 16));
             GlyphMetric gm = glyphMetrics[gi.y & 0xFFFFu];
             uint gFlags = gi.y >> 16u;
-            float sc = it.param.z > 0.0 ? it.param.z : 1.0;
-            gPos = it.geom.xy + vec2(dxQ4, dyQ4) * 0.0625 * sc;
+            sc = it.param.z > 0.0 ? it.param.z : 1.0;
+            glyphDelta = vec2(dxQ4, dyQ4) * 0.0625 * sc;
+            gPos = it.geom.xy + glyphDelta;
             gSize = vec2(gm.w, gm.h) * sc; uvRect = vec4(gm.u0, gm.v0, gm.du, gm.dv);
             page = (gm.page != 0u || it.extra0 <= 0.0) ? gm.page : uint(it.extra0);
             aKind = gm.atlasKind;
             isEmoji = ((gFlags & FLAG_COLOR_EMOJI) != 0u) || (aKind == 2u);
+        }
+        if (!isEmoji && aKind == 0u && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+            abs(xf.H[0].x - 1.0) < 1e-3 && abs(xf.H[1].y - 1.0) < 1e-3 && abs(sc - 1.0) < 1e-3) {
+            vec2 tx = vec2(xf.H[0].w, xf.H[1].w);
+            float scPx = max(u.scale, 1e-4);
+            if (kind == KIND_GLYPH_RUN) {
+                vec2 anchorPhys = floor((it.geom.xy + tx) * scPx + 0.5);
+                vec2 relPhys = floor(glyphDelta * scPx + 0.5);
+                gPos = (anchorPhys + relPhys) / scPx - tx;
+            } else {
+                gPos = floor((gPos + tx) * scPx + 0.5) / scPx - tx;
+            }
         }
         vec2 rel = (px - gPos) / max(gSize, vec2(1e-4));
         if (rel.x >= 0.0 && rel.x <= 1.0 && rel.y >= 0.0 && rel.y <= 1.0) {
@@ -406,7 +421,7 @@ void main() {
             uint pIdx = min(page, 15u) + ((isEmoji || aKind == 2u) ? 16u : ((aKind == 1u) ? 32u : 0u));
             bool nearest = (flags & FLAG_FILTER_NEAREST) != 0u;
             vec4 s = sample_tex_idx(pIdx, uv, nearest);
-            col = (isEmoji || aKind == 2u) ? (s * baseColF.a) : (baseColF * pow(max(s.r, 0.0), 0.84));
+            col = (isEmoji || aKind == 2u) ? (s * baseColF.a) : (baseColF * max(s.r, 0.0));
         }
     } else if (kind == KIND_IMAGE) {
         vec2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;

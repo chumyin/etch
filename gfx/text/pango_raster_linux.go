@@ -232,6 +232,19 @@ func (e *pangoEngine) getScratchSurface(w, h int) (surface, cr uintptr, data *by
 	return e.scratchSurf, e.scratchCr, e.scratchData, e.scratchStride, false
 }
 
+// pangoGrayLUT applies single-pass stem darkening to Cairo's linear grayscale
+// coverage masks (matching the perceptual weight CoreText font smoothing and
+// DirectWrite enhanced contrast apply natively on macOS and Windows) so GPU
+// shaders can blend all platform masks linearly without double-thickening.
+var pangoGrayLUT = func() (t [256]byte) {
+	t[255] = 255
+	for i := 1; i < 255; i++ {
+		v := math.Pow(float64(i)/255.0, 0.84)
+		t[i] = uint8(min(max(v*255.0+0.5, 0), 255))
+	}
+	return t
+}()
+
 // draw rasterizes a glyph with cairo: with subpixel antialiasing if
 // subpixel, else in grayscale, or in color for color fonts.
 func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool) bitmap {
@@ -323,7 +336,7 @@ func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool)
 		row := src[y*stride : y*stride+4*w]
 		dst := b.pix[y*w : (y+1)*w]
 		for x := range w {
-			dst[x] = row[4*x+3]
+			dst[x] = pangoGrayLUT[row[4*x+3]]
 		}
 	}
 	return b

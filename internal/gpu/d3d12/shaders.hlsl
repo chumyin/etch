@@ -1175,6 +1175,8 @@ float4 ps_unified(VSOut inp) : SV_Target {
         uint page = uint(max(it.extra0, 0.0));
         uint aKind = aux;
         bool isEmoji = (flags & FLAG_COLOR_EMOJI) != 0u;
+        float sc = 1.0;
+        float2 glyphDelta = float2(0.0, 0.0);
         if (kind == KIND_GLYPH_RUN) {
             GlyphInst gi = g_glyphInsts[asuint(it.param.x) + subIdx];
             int dxQ4 = (int(gi.dxyQ4 << 16u)) >> 16;
@@ -1182,13 +1184,26 @@ float4 ps_unified(VSOut inp) : SV_Target {
             uint metIdx = gi.metFlags & 0xFFFFu;
             uint giFlags = gi.metFlags >> 16u;
             GlyphMetric gm = g_glyphMetrics[metIdx];
-            float sc = it.param.z > 0.0 ? it.param.z : 1.0;
-            gPos = it.geom.xy + float2(float(dxQ4), float(dyQ4)) * 0.0625 * sc;
+            sc = it.param.z > 0.0 ? it.param.z : 1.0;
+            glyphDelta = float2(float(dxQ4), float(dyQ4)) * 0.0625 * sc;
+            gPos = it.geom.xy + glyphDelta;
             gSize = float2(gm.w, gm.h) * sc;
             uvRect = float4(gm.u0, gm.v0, gm.du, gm.dv);
             page = (gm.page != 0u || it.extra0 <= 0.0) ? gm.page : uint(it.extra0);
             aKind = gm.atlasKind;
             isEmoji = ((giFlags & FLAG_COLOR_EMOJI) != 0u) || (gm.atlasKind == 2u);
+        }
+        if (!isEmoji && aKind == 0u && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+            abs(xf.H0.x - 1.0) < 1e-3 && abs(xf.H1.y - 1.0) < 1e-3 && abs(sc - 1.0) < 1e-3) {
+            float2 tx = float2(xf.H0.w, xf.H1.w);
+            float scPx = max(uni.scale, 1e-4);
+            if (kind == KIND_GLYPH_RUN) {
+                float2 anchorPhys = floor((it.geom.xy + tx) * scPx + 0.5);
+                float2 relPhys = floor(glyphDelta * scPx + 0.5);
+                gPos = (anchorPhys + relPhys) / scPx - tx;
+            } else {
+                gPos = floor((gPos + tx) * scPx + 0.5) / scPx - tx;
+            }
         }
         float2 rel = (px - gPos) / max(gSize, float2(1e-4, 1e-4));
         if (rel.x >= 0.0 && rel.x <= 1.0 && rel.y >= 0.0 && rel.y <= 1.0) {
@@ -1200,7 +1215,7 @@ float4 ps_unified(VSOut inp) : SV_Target {
             } else {
                 uint mSlot = (aKind == 1u) ? (ATLAS_SHAPE_BASE + pIdx) : pIdx;
                 float mv = max(g_textures[NonUniformResourceIndex(mSlot)].SampleLevel(kLinSampler, uv, 0.0).r, 0.0);
-                col = baseColF * ((mv > 0.0) ? pow(mv, 0.84) : 0.0);
+                col = baseColF * mv;
             }
         }
     } else if (kind == KIND_IMAGE) {

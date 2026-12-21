@@ -378,7 +378,8 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 	if c == nil || c.v == nil || c.enc == nil || c.v.textSys == nil || layout == nil || len(layout.Lines) == 0 || c.curOp <= 0 {
 		return
 	}
-	_, rasterScale, vectorMode := c.v.resolveGlyphRenderMode(layout.Params.Style.Size, false)
+	surfScale, rasterScale, vectorMode := c.v.resolveGlyphRenderMode(layout.Params.Style.Size, false)
+	snapY := surfScale == rasterScale && !vectorMode
 	buf := c.v.glyphInputScratch[:0]
 	c.v.glyphCurveCmds = c.v.glyphCurveCmds[:0]
 	hasRun := false
@@ -427,7 +428,7 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 					continue
 				}
 			}
-			buf = c.v.appendGlyphLocked(buf, line, g, 0, rasterScale, runShade, uint32(li))
+			buf = c.v.appendGlyphLocked(buf, line, g, y, 0, rasterScale, snapY, runShade, uint32(li))
 		}
 	}
 	textbridge.Unlock(c.v.textSys)

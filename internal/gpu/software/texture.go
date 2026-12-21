@@ -286,8 +286,8 @@ func (r *Renderer) rasterizeGlyphRect(
 			if cov <= 0 {
 				return false
 			}
-			// Unified stem-darkening grayscale curve.
-			m := float32(math.Pow(float64(cov), 0.84)) * clipCov
+			// Platform rasterizers apply stem darkening per OS; shader blends linear coverage.
+			m := cov * clipCov
 			sr, sg, sbC, sa = ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m
 		}
 		if sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
@@ -298,6 +298,12 @@ func (r *Renderer) rasterizeGlyphRect(
 	})
 }
 
+func isGlyph1to1Snap(xf scene.TransformGPU, ak scene.AtlasKind, isEmoji bool, gScale float32) bool {
+	return !isEmoji && ak == scene.AtlasMask && xf.IsAxisAligned != 0 && xf.IsPersp == 0 &&
+		math.Abs(float64(xf.H[0][0]-1)) < 1e-3 && math.Abs(float64(xf.H[1][1]-1)) < 1e-3 &&
+		math.Abs(float64(gScale-1)) < 1e-3
+}
+
 func (r *Renderer) drawGlyph(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, aux uint8, zB float32, res gpu.Resources, scale float32) {
 	ink := resolveItemColor(it, flags, paramID, sc.Params)
 	ak := scene.AtlasKind(aux)
@@ -305,8 +311,14 @@ func (r *Renderer) drawGlyph(sc *scene.GPUScene, tgt *renderTarget, it scene.Ite
 	if isEmoji && ak == scene.AtlasMask {
 		ak = scene.AtlasColor
 	}
+	gx, gy := it.Geom[0], it.Geom[1]
+	if isGlyph1to1Snap(xf, ak, isEmoji, 1) {
+		scPx := max(scale, 1e-4)
+		gx = float32(math.Floor(float64((gx+xf.H[0][3])*scPx)+0.5))/scPx - xf.H[0][3]
+		gy = float32(math.Floor(float64((gy+xf.H[1][3])*scPx)+0.5))/scPx - xf.H[1][3]
+	}
 	r.rasterizeGlyphRect(sc, tgt, res, xf, it.ClipIdx, zB, scale,
-		it.Geom[0], it.Geom[1], it.Geom[2], it.Geom[3], it.Param,
+		gx, gy, it.Geom[2], it.Geom[3], it.Param,
 		uint16(max(it.Extra0, 0)), ak, ink, isEmoji, flags&scene.FlagFilterNearest != 0)
 }
 
@@ -322,6 +334,7 @@ func (r *Renderer) drawGlyphRun(sc *scene.GPUScene, tgt *renderTarget, it scene.
 		gScale = 1
 	}
 	ink, nearest := resolveItemColor(it, flags, paramID, sc.Params), flags&scene.FlagFilterNearest != 0
+	scPx := max(scale, 1e-4)
 	for sub := range chunkLen {
 		gi := sc.Glyphs[glyphStart+sub]
 		if int(gi.MetricIdx) >= len(sc.GlyphMetrics) {
@@ -338,8 +351,18 @@ func (r *Renderer) drawGlyphRun(sc *scene.GPUScene, tgt *renderTarget, it scene.
 		if isEmoji && ak == scene.AtlasMask {
 			ak = scene.AtlasColor
 		}
+		dx, dy := float32(gi.DXQ4)*0.0625*gScale, float32(gi.DYQ4)*0.0625*gScale
+		gx, gy := it.Geom[0]+dx, it.Geom[1]+dy
+		if isGlyph1to1Snap(xf, ak, isEmoji, gScale) {
+			anchorX := float32(math.Floor(float64((it.Geom[0]+xf.H[0][3])*scPx) + 0.5))
+			anchorY := float32(math.Floor(float64((it.Geom[1]+xf.H[1][3])*scPx) + 0.5))
+			relX := float32(math.Floor(float64(dx*scPx) + 0.5))
+			relY := float32(math.Floor(float64(dy*scPx) + 0.5))
+			gx = (anchorX+relX)/scPx - xf.H[0][3]
+			gy = (anchorY+relY)/scPx - xf.H[1][3]
+		}
 		r.rasterizeGlyphRect(sc, tgt, res, xf, it.ClipIdx, zB, scale,
-			it.Geom[0]+float32(gi.DXQ4)*0.0625*gScale, it.Geom[1]+float32(gi.DYQ4)*0.0625*gScale,
+			gx, gy,
 			gm.W*gScale, gm.H*gScale, [4]float32{gm.U0, gm.V0, gm.DU, gm.DV}, page, ak, ink, isEmoji, nearest)
 	}
 }

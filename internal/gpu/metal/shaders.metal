@@ -979,15 +979,30 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         uint page = uint(max(it.extra0, 0.0f));
         uint aKind = (it.kind >> 24u) & 0xFFu;
         bool isEmoji = (flags & FLAG_COLOR_EMOJI) != 0u || aKind == 2u;
+        float sc = 1.0f;
+        float2 glyphDelta = float2(0.0f);
         if (kind == KIND_GLYPH_RUN) {
             GlyphInst gi = glyphInsts[as_type<uint>(it.param.x) + subIdx];
             GlyphMetric gm = glyphMetrics[gi.metricIdx];
-            float sc = it.param.z > 0.0f ? it.param.z : 1.0f;
-            gPos = it.geom.xy + float2(float(gi.dxQ4), float(gi.dyQ4)) * 0.0625f * sc;
+            sc = it.param.z > 0.0f ? it.param.z : 1.0f;
+            glyphDelta = float2(float(gi.dxQ4), float(gi.dyQ4)) * 0.0625f * sc;
+            gPos = it.geom.xy + glyphDelta;
             gSize = float2(gm.w, gm.h) * sc; uvRect = float4(gm.u0, gm.v0, gm.du, gm.dv);
             page = (gm.page != 0u || it.extra0 <= 0.0f) ? gm.page : uint(it.extra0);
             aKind = gm.atlasKind;
             isEmoji = ((uint(gi.flags) & FLAG_COLOR_EMOJI) != 0u) || (aKind == 2u);
+        }
+        if (!isEmoji && aKind == 0u && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+            abs(xf.H[0].x - 1.0f) < 1e-3f && abs(xf.H[1].y - 1.0f) < 1e-3f && abs(sc - 1.0f) < 1e-3f) {
+            float2 tx = float2(xf.H[0].w, xf.H[1].w);
+            float scPx = max(uni.scale, 1e-4f);
+            if (kind == KIND_GLYPH_RUN) {
+                float2 anchorPhys = floor((it.geom.xy + tx) * scPx + 0.5f);
+                float2 relPhys = floor(glyphDelta * scPx + 0.5f);
+                gPos = (anchorPhys + relPhys) / scPx - tx;
+            } else {
+                gPos = floor((gPos + tx) * scPx + 0.5f) / scPx - tx;
+            }
         }
         float2 rel = (px - gPos) / max(gSize, float2(1e-4f));
         if (rel.x >= 0.0f && rel.x <= 1.0f && rel.y >= 0.0f && rel.y <= 1.0f) {
@@ -997,7 +1012,7 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
                 col = texs.colorPages[pIdx].sample(kLinSampler, uv) * half(baseColF.a);
             } else {
                 half aCov = (aKind == 1u) ? texs.shapePages[pIdx].sample(kLinSampler, uv).r : texs.maskPages[pIdx].sample(kLinSampler, uv).r;
-                col = half4(baseColF) * pow(max(aCov, half(0.0h)), half(0.84h));
+                col = half4(baseColF) * max(aCov, half(0.0h));
             }
         }
     } else if (kind == KIND_IMAGE) {
