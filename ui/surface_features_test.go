@@ -125,6 +125,9 @@ func TestMaterialSeam(t *testing.T) {
 			t.Fatal("MaterialNativeGlass should not emit redundant KindBackdrop when ShowsMaterial==true")
 		}
 	}
+	if layers := surf2.WorkScene().CompositorLayers; len(layers) != 1 || layers[0].Kind != scene.CompositorVibrancy || layers[0].Material != scene.CompositorMaterialGlassRegular {
+		t.Fatalf("MaterialNativeGlass with ShowsMaterial==true CompositorLayers = %+v, want 1 regular glass layer", layers)
+	}
 
 	// 3. MaterialShader emits KindCustom with uniforms.
 	surf3 := rt.NewSurface(nil, 200, 120, 1)

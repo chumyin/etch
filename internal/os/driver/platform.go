@@ -7,9 +7,9 @@
 package driver
 
 import (
-	"errors"
 	"ekesti.dev/etch/internal/os/input"
 	"ekesti.dev/etch/sys/transfer"
+	"errors"
 	"time"
 )
 
@@ -457,6 +457,9 @@ type WindowOptions struct {
 	// VibrancyTint tints the material, where the platform's material takes
 	// one (macOS 26's Liquid Glass): nil for none.
 	VibrancyTint *Color
+	// VibrancyInteractive enables interactive Liquid Glass visual response on
+	// macOS 26+ (NSGlassEffectView effectIsInteractive). Ignored elsewhere.
+	VibrancyInteractive bool
 	// CornerRadius rounds a frameless window's corners, in DIPs: its
 	// content and material are cut to them (macOS), or the system rounds
 	// it with its own corners (Windows 11). On macOS a titled window's
@@ -599,6 +602,13 @@ type Window interface {
 	PlaceFlyout(f Flyout, size Size)
 	// Close destroys the window without asking WindowHandler.ShouldClose.
 	Close()
+}
+
+// GlassWindow is an optional Window extension implemented by backends whose
+// Liquid Glass window vibrancy supports interactive visual response
+// (macOS 26+ NSGlassEffectView).
+type GlassWindow interface {
+	SetVibrancyInteractive(interactive bool)
 }
 
 // EmbeddedView is an embedded platform or plugin view in a window showing

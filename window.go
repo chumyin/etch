@@ -148,6 +148,11 @@ type WindowOptions struct {
 	// the appearance. Only macOS 26's Liquid Glass takes a tint; other
 	// materials and platforms ignore it.
 	VibrancyTint string
+	// VibrancyInteractive enables interactive Liquid Glass visual response on
+	// macOS 26+ (NSGlassEffectView effectIsInteractive), adding subtle feedback
+	// when the user interacts with glass surfaces. Other materials and
+	// platforms ignore it.
+	VibrancyInteractive bool
 	// CornerRadius rounds a frameless window's corners on macOS, in DIPs:
 	// its content and material are cut to them, and its shadow follows
 	// them, as a launcher's or a floating panel's. The window need not be
@@ -644,6 +649,7 @@ func (w *Window) platformOptions(o *WindowOptions) *driver.WindowOptions {
 		HideWindowButtons:      o.HideWindowButtons,
 		Vibrancy:               string(o.Vibrancy),
 		VibrancyTint:           w.vibrancyTintColor(),
+		VibrancyInteractive:    o.VibrancyInteractive,
 		CornerRadius:           max(o.CornerRadius, 0),
 		Opacity:                opacity,
 		Modal:                  o.Modal,
@@ -798,6 +804,17 @@ func (w *Window) close() bool {
 
 // Destroy closes the window without emitting OnClose.
 func (w *Window) Destroy() { onMain(w.destroy) }
+
+// SetVibrancyInteractive enables or disables interactive Liquid Glass feedback
+// on macOS 26+ (NSGlassEffectView effectIsInteractive). Other materials and
+// platforms ignore it. See WindowOptions.VibrancyInteractive.
+func (w *Window) SetVibrancyInteractive(v bool) {
+	w.do(func(n driver.Window) {
+		if gw, ok := n.(driver.GlassWindow); ok {
+			gw.SetVibrancyInteractive(v)
+		}
+	})
+}
 
 func (w *Window) destroy() {
 	if n := w.native; n != nil {

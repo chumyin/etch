@@ -398,10 +398,15 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if hasMat {
 		if mat.Kind == MaterialKindShader {
 			v.emitMaterialShader(id, hdr, vis, rect, mat, ws.devOn)
-		} else if matHasTint && matTint[3] > 0 && rect.W > 0 && rect.H > 0 {
-			mtItem := v.enc.FillRectBorderFlags(rect, vis.Radii, matTint, 0, [4]float32{}, 0, scene.KindRect, cornerStyleFlags(hdr.CornerStyle), scene.BucketUnified)
-			if ws.devOn && mtItem.Gen != 0 {
-				v.enc.TagDevItem(mtItem.Slot, uint64(id))
+		} else {
+			if mat.Kind == MaterialKindNativeGlass && v.surf != nil && v.surf.Env().ShowsMaterial && rect.W > 0 && rect.H > 0 {
+				v.emitMaterialGlassLayer(id, vis, rect, mat, effZ, initOpacity, childHasClip, childClip)
+			}
+			if matHasTint && matTint[3] > 0 && rect.W > 0 && rect.H > 0 {
+				mtItem := v.enc.FillRectBorderFlags(rect, vis.Radii, matTint, 0, [4]float32{}, 0, scene.KindRect, cornerStyleFlags(hdr.CornerStyle), scene.BucketUnified)
+				if ws.devOn && mtItem.Gen != 0 {
+					v.enc.TagDevItem(mtItem.Slot, uint64(id))
+				}
 			}
 		}
 	}

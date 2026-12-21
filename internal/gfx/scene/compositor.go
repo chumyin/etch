@@ -33,6 +33,18 @@ const (
 	CompositorFlagOpaque
 	// CompositorFlagRounded indicates ClipRadius > 0 requires corner clipping.
 	CompositorFlagRounded
+	// CompositorFlagGlassInteractive requests interactive Liquid Glass feedback
+	// on macOS 26+ (NSGlassEffectView effectIsInteractive).
+	CompositorFlagGlassInteractive
+)
+
+// CompositorVibrancy material IDs carried in CompositorLayer.Material.
+const (
+	CompositorMaterialNone uint16 = iota
+	// CompositorMaterialGlassRegular requests macOS 26+ Liquid Glass (Regular style).
+	CompositorMaterialGlassRegular
+	// CompositorMaterialGlassClear requests macOS 26+ Liquid Glass (Clear style).
+	CompositorMaterialGlassClear
 )
 
 // CompositorLayer is a pointer-free descriptor of one promoted OS compositor layer.

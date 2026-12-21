@@ -40,3 +40,35 @@ const (
 	// and video, where what is on it brings its own contrast.
 	VibrancyGlassClear Vibrancy = etch.VibrancyGlassClear
 )
+
+// GlassOptions configures macOS 26+ Liquid Glass (NSGlassEffectView) on a window.
+// Non-macOS platforms and older macOS releases ignore unsupported knobs cleanly.
+type GlassOptions struct {
+	// Clear selects NSGlassEffectViewStyleClear (VibrancyGlassClear) instead of
+	// NSGlassEffectViewStyleRegular (VibrancyGlass).
+	Clear bool
+	// Interactive enables interactive Liquid Glass visual response
+	// (NSGlassEffectView effectIsInteractive) when supported by AppKit.
+	Interactive bool
+	// Tint tints the glass in CSS color syntax (e.g. "#204060", "light-dark(...)");
+	// empty removes any tint.
+	Tint string
+}
+
+// SetWindowGlass applies Liquid Glass clarity, interactivity, and tint to w.
+// Invalid Tint syntax returns an error without mutating the window's vibrancy.
+func SetWindowGlass(w *etch.Window, opts GlassOptions) error {
+	if w == nil {
+		return nil
+	}
+	if err := w.SetVibrancyTint(opts.Tint); err != nil {
+		return err
+	}
+	v := VibrancyGlass
+	if opts.Clear {
+		v = VibrancyGlassClear
+	}
+	w.SetVibrancy(v)
+	w.SetVibrancyInteractive(opts.Interactive)
+	return nil
+}

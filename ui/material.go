@@ -20,10 +20,33 @@ const (
 	MaterialKindShader
 )
 
+// GlassClarity selects the visual clarity of native Liquid Glass
+// (MaterialKindNativeGlass).
+type GlassClarity uint8
+
+const (
+	// GlassClarityRegular is the standard frosted Liquid Glass style: legible
+	// over arbitrary content such as toolbars, panels, and launchers.
+	GlassClarityRegular GlassClarity = iota
+	// GlassClarityClear is the clearer, lightly frosted Liquid Glass style:
+	// suited for overlays over photos, video, or high-contrast content.
+	GlassClarityClear
+)
+
+const (
+	materialFlagClear       uint8 = 1 << 0
+	materialFlagInteractive uint8 = 1 << 1
+
+	defaultGlassRegularBlur float32 = 20
+	defaultGlassRegularSat  float32 = 1.25
+	defaultGlassClearBlur   float32 = 8
+	defaultGlassClearSat    float32 = 1.10
+)
+
 // Material is a pointer-free, interface-free surface material value (88 B aligned, 0 allocs).
 type Material struct {
 	Kind       MaterialKind
-	_          byte
+	flags      uint8
 	assetSlot  uint16
 	Tint       Color
 	BlurRadius float32
@@ -39,7 +62,71 @@ func MaterialNativeGlass(tint ...Color) Material {
 	if len(tint) > 0 {
 		t = tint[0]
 	}
-	return Material{Kind: MaterialKindNativeGlass, Tint: t, BlurRadius: 20, Saturation: 1.25}
+	return Material{
+		Kind:       MaterialKindNativeGlass,
+		Tint:       t,
+		BlurRadius: defaultGlassRegularBlur,
+		Saturation: defaultGlassRegularSat,
+	}
+}
+
+// Clarity returns the Liquid Glass clarity configured on m (GlassClarityRegular by default).
+func (m Material) Clarity() GlassClarity {
+	if m.flags&materialFlagClear != 0 {
+		return GlassClarityClear
+	}
+	return GlassClarityRegular
+}
+
+// WithClarity returns a copy of m with its Liquid Glass clarity set to c.
+// When BlurRadius or Saturation are still at the previous clarity's default on
+// a MaterialKindNativeGlass value, they adjust to the defaults for c.
+func (m Material) WithClarity(c GlassClarity) Material {
+	if c == GlassClarityClear {
+		m.flags |= materialFlagClear
+		if m.Kind == MaterialKindNativeGlass {
+			if m.BlurRadius == defaultGlassRegularBlur {
+				m.BlurRadius = defaultGlassClearBlur
+			}
+			if m.Saturation == defaultGlassRegularSat {
+				m.Saturation = defaultGlassClearSat
+			}
+		}
+	} else {
+		m.flags &^= materialFlagClear
+		if m.Kind == MaterialKindNativeGlass {
+			if m.BlurRadius == defaultGlassClearBlur {
+				m.BlurRadius = defaultGlassRegularBlur
+			}
+			if m.Saturation == defaultGlassClearSat {
+				m.Saturation = defaultGlassRegularSat
+			}
+		}
+	}
+	return m
+}
+
+// Interactive reports whether m requests interactive Liquid Glass visual
+// response (macOS 26+ NSGlassEffectView effectIsInteractive).
+func (m Material) Interactive() bool {
+	return m.flags&materialFlagInteractive != 0
+}
+
+// WithInteractive returns a copy of m with interactive Liquid Glass feedback
+// enabled or disabled.
+func (m Material) WithInteractive(v bool) Material {
+	if v {
+		m.flags |= materialFlagInteractive
+	} else {
+		m.flags &^= materialFlagInteractive
+	}
+	return m
+}
+
+// WithTint returns a copy of m with its Tint set to c.
+func (m Material) WithTint(c Color) Material {
+	m.Tint = c
+	return m
 }
 func MaterialFrosted(blur float32, tint Color) Material {
 	return Material{Kind: MaterialKindFrosted, Tint: tint, BlurRadius: max(blur, 0)}
@@ -110,12 +197,17 @@ func (v *Root) resolveMaterialEffects(id NodeID, hdr *nodeHeader) (mat Material,
 			}
 			return
 		}
+		clearGlass := m.Clarity() == GlassClarityClear
+		defBlur, defSat := defaultGlassRegularBlur, defaultGlassRegularSat
+		if clearGlass {
+			defBlur, defSat = defaultGlassClearBlur, defaultGlassClearSat
+		}
 		if extraBlur = max(m.BlurRadius, 0); extraBlur <= 0 {
-			extraBlur = 20
+			extraBlur = defBlur
 		}
 		sat := m.Saturation
 		if sat <= 0 {
-			sat = 1.25
+			sat = defSat
 		}
 		if sat != 1 {
 			cf, hasCF = [4]float32{sat, 1 - sat, 0, 1}, true
@@ -123,12 +215,54 @@ func (v *Root) resolveMaterialEffects(id NodeID, hdr *nodeHeader) (mat Material,
 		if !m.Tint.IsZero() {
 			tint, hasTint = m.Tint.Premul(), true
 		} else if v.surf != nil && v.surf.Env().Dark {
-			tint, hasTint = RGBA(0.12, 0.14, 0.18, 0.55).Premul(), true
+			if clearGlass {
+				tint, hasTint = RGBA(0.12, 0.14, 0.18, 0.22).Premul(), true
+			} else {
+				tint, hasTint = RGBA(0.12, 0.14, 0.18, 0.55).Premul(), true
+			}
 		} else {
-			tint, hasTint = RGBA(0.96, 0.97, 0.99, 0.65).Premul(), true
+			if clearGlass {
+				tint, hasTint = RGBA(0.96, 0.97, 0.99, 0.25).Premul(), true
+			} else {
+				tint, hasTint = RGBA(0.96, 0.97, 0.99, 0.65).Premul(), true
+			}
 		}
 	}
 	return
+}
+
+func (v *Root) emitMaterialGlassLayer(id NodeID, vis *visualFacet, rect geom.RectF, m Material, zOrder int32, opacity float32, hasClip bool, clip geom.RectF) {
+	if m.Kind != MaterialKindNativeGlass || rect.W <= 0 || rect.H <= 0 {
+		return
+	}
+	matID := scene.CompositorMaterialGlassRegular
+	if m.Clarity() == GlassClarityClear {
+		matID = scene.CompositorMaterialGlassClear
+	}
+	var flags scene.CompositorLayerFlags
+	if m.Interactive() {
+		flags |= scene.CompositorFlagGlassInteractive
+	}
+	radius := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
+	if radius > 0 {
+		flags |= scene.CompositorFlagRounded
+	}
+	var clipRect geom.RectF
+	if hasClip {
+		flags |= scene.CompositorFlagClipped
+		clipRect = clip
+	}
+	v.enc.AddCompositorLayer(scene.CompositorLayer{
+		ID:         uint32(id),
+		Kind:       scene.CompositorVibrancy,
+		Flags:      flags,
+		ZOrder:     zOrder,
+		Opacity:    opacity,
+		ClipRadius: radius,
+		Material:   matID,
+		Rect:       rect,
+		Clip:       clipRect,
+	})
 }
 
 func (v *Root) emitMaterialShader(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, m Material, devOn bool) {

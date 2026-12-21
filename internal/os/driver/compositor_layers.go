@@ -14,10 +14,15 @@ const (
 	CompositorVideo      = scene.CompositorVideo
 	CompositorIdleAnim   = scene.CompositorIdleAnim
 
-	CompositorFlagClipped     = scene.CompositorFlagClipped
-	CompositorFlagInteractive = scene.CompositorFlagInteractive
-	CompositorFlagOpaque      = scene.CompositorFlagOpaque
-	CompositorFlagRounded     = scene.CompositorFlagRounded
+	CompositorFlagClipped          = scene.CompositorFlagClipped
+	CompositorFlagInteractive      = scene.CompositorFlagInteractive
+	CompositorFlagOpaque           = scene.CompositorFlagOpaque
+	CompositorFlagRounded          = scene.CompositorFlagRounded
+	CompositorFlagGlassInteractive = scene.CompositorFlagGlassInteractive
+
+	CompositorMaterialNone         = scene.CompositorMaterialNone
+	CompositorMaterialGlassRegular = scene.CompositorMaterialGlassRegular
+	CompositorMaterialGlassClear   = scene.CompositorMaterialGlassClear
 )
 
 // CompositorHost is an optional host extension supporting hybrid OS compositor tree promotion.

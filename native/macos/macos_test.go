@@ -132,4 +132,18 @@ func TestVibrancy(t *testing.T) {
 	if err := w.SetVibrancyTint("not a color"); err == nil {
 		t.Error("SetVibrancyTint invalid color succeeded")
 	}
+
+	// Interactive & GlassOptions helpers.
+	w.SetVibrancyInteractive(true)
+	w.SetVibrancyInteractive(false)
+	if err := SetWindowGlass(w, GlassOptions{Clear: true, Interactive: true, Tint: "#204060"}); err != nil {
+		t.Errorf("SetWindowGlass valid: %v", err)
+	}
+	if err := SetWindowGlass(w, GlassOptions{Tint: "not a color"}); err == nil {
+		t.Error("SetWindowGlass invalid tint succeeded")
+	}
+	if err := SetWindowGlass(nil, GlassOptions{Clear: true, Interactive: true}); err != nil {
+		t.Errorf("SetWindowGlass(nil): %v", err)
+	}
+	_ = GlassSupported()
 }

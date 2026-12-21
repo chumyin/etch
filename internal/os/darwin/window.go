@@ -52,8 +52,9 @@ type window struct {
 	delegate id
 	// effect is the material behind the content (Vibrancy): an
 	// NSVisualEffectView, or an NSGlassEffectView when glass is.
-	effect id
-	glass  bool
+	effect           id
+	glass            bool
+	glassInteractive bool
 	// keepActive is SetActiveAppearance's.
 	keepActive bool
 	// tint is the material's tint, which only NSGlassEffectView takes.
@@ -398,7 +399,7 @@ func (w *window) roundEffect() {
 		return
 	}
 	if w.glass {
-		msgSetFloat(w.effect, sel("setCornerRadius:"), float64(w.radius))
+		applyGlassCornerRadius(w.effect, float64(w.radius))
 		return
 	}
 	send(w.effect, "setWantsLayer:", 1)
@@ -430,6 +431,7 @@ func (w *window) fillWindow(content NSRect, radius int) {
 	send(w.win, "setContentView:", uintptr(w.view))
 	// Before the material: the glass clears the color roundContent moves.
 	w.roundContent(radius)
+	w.glassInteractive = o.VibrancyInteractive
 	if o.Vibrancy != "" {
 		w.SetVibrancy(o.Vibrancy)
 	}
@@ -1197,8 +1199,8 @@ func (w *window) SetContentProtection(v bool) {
 // and to the NSVisualEffectMaterial closest to each before macOS 26, which
 // has no NSGlassEffectView.
 var glassStyles = map[string]struct{ style, material uintptr }{
-	"glass":       {0, 6},  // regular; popover
-	"glass-clear": {1, 13}, // clear; HUD
+	"glass":       {glassStyleRegular, 6}, // regular; popover
+	"glass-clear": {glassStyleClear, 13},  // clear; HUD
 }
 
 // vibrancyMaterials maps etch.Vibrancy values to NSVisualEffectMaterial.
@@ -1247,8 +1249,9 @@ func (w *window) SetVibrancy(material string) {
 			}
 		}
 		if glass {
-			send(w.effect, "setStyle:", g.style)
+			applyGlassStyle(w.effect, g.style)
 			w.applyTint()
+			w.applyGlassInteractive()
 		} else {
 			send(w.effect, "setMaterial:", m)
 		}
@@ -1314,11 +1317,25 @@ func (w *window) applyTint() {
 	if w.effect == 0 || !w.glass {
 		return
 	}
-	var color uintptr
-	if w.tint != nil {
-		color = uintptr(nsColor(*w.tint))
+	applyGlassTint(w.effect, w.tint)
+}
+
+var _ driver.GlassWindow = (*window)(nil)
+
+// SetVibrancyInteractive enables or disables interactive Liquid Glass visual
+// response on the window's NSGlassEffectView (macOS 26+).
+func (w *window) SetVibrancyInteractive(interactive bool) {
+	w.glassInteractive = interactive
+	if w.effect != 0 && w.glass {
+		withPool(w.applyGlassInteractive)
 	}
-	send(w.effect, "setTintColor:", color)
+}
+
+func (w *window) applyGlassInteractive() {
+	if w.effect == 0 || !w.glass {
+		return
+	}
+	applyGlassInteractive(w.effect, w.glassInteractive)
 }
 
 // removeEffect takes the material out of the window.
