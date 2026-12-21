@@ -94,3 +94,34 @@ func TestKeyCodeOfMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveShortcutVK(t *testing.T) {
+	real1 := func() uintptr { return '1' }
+	realCtrl := func() uintptr { return vkControl }
+	realZero := func() uintptr { return 0 }
+	for _, tc := range []struct {
+		name      string
+		vk        uintptr
+		mods      driver.Modifiers
+		composing bool
+		real      func() uintptr
+		want      uintptr
+	}{
+		{"Ctrl+Alt+1 outside composition unwraps VK_PROCESSKEY", vkProcessKey, driver.ModCtrl | driver.ModAlt, false, real1, '1'},
+		{"Ctrl+Alt+Shift+1 outside composition unwraps VK_PROCESSKEY", vkProcessKey, driver.ModCtrl | driver.ModAlt | driver.ModShift, false, real1, '1'},
+		{"Super+1 outside composition unwraps VK_PROCESSKEY", vkProcessKey, driver.ModSuper, false, real1, '1'},
+		{"active IME composition keeps VK_PROCESSKEY", vkProcessKey, driver.ModCtrl | driver.ModAlt, true, real1, vkProcessKey},
+		{"bare Ctrl hotkey stays with IME", vkProcessKey, driver.ModCtrl, false, real1, vkProcessKey},
+		{"bare Alt hotkey stays with IME", vkProcessKey, driver.ModAlt, false, real1, vkProcessKey},
+		{"unmodified typing stays with IME", vkProcessKey, 0, false, real1, vkProcessKey},
+		{"modifier realVK is not unwrapped", vkProcessKey, driver.ModCtrl | driver.ModAlt, false, realCtrl, vkProcessKey},
+		{"zero realVK is not unwrapped", vkProcessKey, driver.ModCtrl | driver.ModAlt, false, realZero, vkProcessKey},
+		{"non-process key passes through", '1', driver.ModCtrl | driver.ModAlt, false, realZero, '1'},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveShortcutVK(tc.vk, tc.mods, tc.composing, tc.real); got != tc.want {
+				t.Fatalf("resolveShortcutVK = %#x, want %#x", got, tc.want)
+			}
+		})
+	}
+}

@@ -44,6 +44,7 @@ var (
 	procImmSetCandidateWindow        = imm32.NewProc("ImmSetCandidateWindow")
 	procImmAssociateContextEx        = imm32.NewProc("ImmAssociateContextEx")
 	procImmNotifyIME                 = imm32.NewProc("ImmNotifyIME")
+	procImmGetVirtualKey             = imm32.NewProc("ImmGetVirtualKey")
 	procGetCurrentInputMessageSource = user32.NewProc("GetCurrentInputMessageSource")
 	procGetKeyboardLayout            = user32.NewProc("GetKeyboardLayout")
 	procVkKeyScanExW                 = user32.NewProc("VkKeyScanExW")
@@ -1049,6 +1050,39 @@ func modifierKey(vk uintptr) bool {
 	return false
 }
 
+// imeComposing reports whether the window's input method currently holds a
+// non-empty composition string.
+func (s *surface) imeComposing(hwnd uintptr) bool {
+	himc, _, _ := procImmGetContext.Call(hwnd)
+	if himc == 0 {
+		return false
+	}
+	defer procImmReleaseContext.Call(hwnd, himc)
+	n, _, _ := procImmGetCompositionStrW.Call(himc, gcsCompStr, 0, 0)
+	return int32(n) > 0
+}
+
+// resolveShortcutVK recovers the original virtual key behind VK_PROCESSKEY
+// when a multi-modifier shortcut chord (Ctrl+Alt or Super) is pressed outside
+// an active IME composition, so CJK input methods do not mask app/editor
+// shortcuts such as Ctrl+Alt+1..3 while single-modifier IME hotkeys
+// (Ctrl+Space, Ctrl+., Alt+~) and all composition keys stay with the IME.
+func resolveShortcutVK(vk uintptr, modifiers driver.Modifiers, composing bool, realVK func() uintptr) uintptr {
+	const ctrlAlt = driver.ModCtrl | driver.ModAlt
+	isChord := modifiers&ctrlAlt == ctrlAlt || modifiers&driver.ModSuper != 0
+	if vk != vkProcessKey || composing || !isChord {
+		return vk
+	}
+	if realVK == nil {
+		return vk
+	}
+	r := realVK()
+	if r == 0 || r == vkProcessKey || modifierKey(r) {
+		return vk
+	}
+	return r
+}
+
 // layoutHasAltGr reports whether the active keyboard layout defines AltGr
 // (Ctrl+Alt) character mappings, cached per HKL.
 func layoutHasAltGr() bool {
@@ -1513,20 +1547,27 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		if modifierKey(wp) {
 			s.send(driver.SurfaceEvent{Kind: driver.ModifiersChanged, Mods: modifiers})
 		}
-		if s.menuShortcut(wp, false) {
+		vk := wp
+		if wp == vkProcessKey {
+			vk = resolveShortcutVK(wp, modifiers, s.imeComposing(hwnd), func() uintptr {
+				r, _, _ := procImmGetVirtualKey.Call(hwnd)
+				return r
+			})
+		}
+		if s.menuShortcut(vk, false) {
 			return 0, true
 		}
 		rawTaken := false
-		k, physical, ok := keyAndPosition(wp, lp, false, modifiers)
+		k, physical, ok := keyAndPosition(vk, lp, false, modifiers)
 		if ok {
-			outcome := s.send(driver.SurfaceEvent{Kind: driver.KeyPressed, Key: k, PhysicalKey: physical, Code: keyCode(wp, lp), Mods: modifiers, Repeat: lp&(1<<30) != 0})
+			outcome := s.send(driver.SurfaceEvent{Kind: driver.KeyPressed, Key: k, PhysicalKey: physical, Code: keyCode(vk, lp), Mods: modifiers, Repeat: lp&(1<<30) != 0})
 			s.keyTaken = outcome.Consumed()
 			s.keyHandled = outcome == driver.OutcomeHandled
 		} else {
-			rawTaken = s.rawKey(driver.RawKeyPressed, wp, lp, physical, modifiers)
+			rawTaken = s.rawKey(driver.RawKeyPressed, vk, lp, physical, modifiers)
 			s.keyTaken = rawTaken
 		}
-		if !s.keyTaken && s.menuShortcut(wp, true) {
+		if !s.keyTaken && s.menuShortcut(vk, true) {
 			return 0, true
 		}
 		// Alt+F4, Alt+Space and F10 keep working, and Alt the menu bar, unless
