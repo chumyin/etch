@@ -280,7 +280,11 @@ func (e *Encoder) InternCurve(callerKey uint64, autoClose bool, build func(*scen
 
 // EmitCurve emits a KindCurve item referencing a shape ID returned by InternCurve.
 func (e *Encoder) EmitCurve(shapeID uint16, bbox [4]float32, shared bool, flags scene.ItemFlags, premulColor [4]float32) ItemHandle {
-	if !e.active() || shapeID == 0 || premulColor[3] <= 0 {
+	return e.emitCurve(shapeID, bbox, shared, flags, premulColor, false)
+}
+
+func (e *Encoder) emitCurve(shapeID uint16, bbox [4]float32, shared bool, flags scene.ItemFlags, premulColor [4]float32, keepTransparent bool) ItemHandle {
+	if !e.active() || shapeID == 0 || (!keepTransparent && premulColor[3] <= 0) {
 		return ItemHandle{}
 	}
 	aux := uint8(0)

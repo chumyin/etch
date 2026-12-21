@@ -1856,3 +1856,105 @@ func TestVulkanZeroAlphaScratchGroupSkipped(t *testing.T) {
 		t.Fatalf("VVL reported %d errors", r.dev.ValidationErrors())
 	}
 }
+
+func TestVulkanParamColorCurveCullAndReveal(t *testing.T) {
+	const w, h = 64, 64
+	for _, tc := range []struct {
+		name string
+		cull scene.CullMode
+	}{
+		{"CullCPU", scene.CullCPU},
+		{"CullGPU", scene.CullGPU},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := NewOffscreenRenderer(w, h, 1)
+			if err != nil {
+				if isVulkanUnavailable(err) {
+					t.Skipf("vulkan unavailable: %v", err)
+				}
+				t.Fatalf("NewOffscreenRenderer: %v", err)
+			}
+			defer func() {
+				r.Destroy()
+				if v := r.dev.ValidationErrors(); v != 0 {
+					t.Fatalf("VVL reported %d errors", v)
+				}
+			}()
+
+			tbl := scene.NewCurveTable()
+			shapeID, _, ok := tbl.Intern(1, true, func(b *scene.CurveBuilder) {
+				b.MoveTo(16, 16)
+				b.LineTo(48, 16)
+				b.LineTo(48, 48)
+				b.LineTo(16, 48)
+				b.Close()
+			})
+			if !ok || shapeID == 0 {
+				t.Fatal("CurveTable.Intern failed")
+			}
+
+			sc := testScene(w, h, 1)
+			sc.ClearColor = [4]float32{0, 0, 0, 1}
+			sc.CurveShapes, sc.CurveSegs, sc.CurveBands, sc.CurveIndices = tbl.Shapes(), tbl.Segs(), tbl.Bands(), tbl.Indices()
+			sc.CurveVersion = 1
+			sc.Params = []scene.ParamEntry{
+				{},
+				{Color: [4]float32{0, 0, 0, 0}},
+			}
+			sc.Items = []scene.Item{
+				{
+					Geom:    [4]float32{16, 16, 32, 32},
+					Param:   [4]float32{math.Float32frombits(uint32(shapeID))},
+					Kind:    scene.PackItemKind(scene.KindCurve, 1, 1),
+					ClipIdx: -1,
+					XFFlags: scene.PackXFFlags(0, scene.FlagParamColor),
+				},
+			}
+			sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: w, H: h}}}
+			addTestBounds(sc)
+			sc.BeginPoolEpoch(scene.DirtyTrackAll)
+			sc.MarkPoolDirty(scene.DirtyTrackTransforms, 0, uint32(len(sc.Transforms)))
+			sc.MarkPoolDirty(scene.DirtyTrackParams, 0, uint32(len(sc.Params)))
+
+			pix := make([]byte, w*h*4)
+			st, err := r.Render(sc, compileTestPlan(r, sc, tc.cull, true), gpu.Resources{})
+			if err != nil {
+				t.Fatalf("transparent Render: %v", err)
+			}
+			if err := r.Present(); err != nil {
+				t.Fatalf("transparent Present: %v", err)
+			}
+			if tc.cull == scene.CullCPU && st.Instances != 0 {
+				t.Fatalf("expected 0 instances for transparent ParamColor curve under CullCPU, got %d", st.Instances)
+			}
+			if _, _, _, ok := r.Readback(pix); !ok {
+				t.Fatal("transparent Readback failed")
+			}
+			if c := pxAt(pix, w, 32, 32); c[0] > 4 || c[1] > 4 || c[2] > 4 {
+				t.Fatalf("transparent curve center pixel = %v, want black clear", c)
+			}
+
+			// Mutate ParamEntry 1 to opaque blue and verify curve renders immediately.
+			sc.FullPoolDirty = false
+			sc.BeginPoolEpoch(scene.DirtyTrackAll)
+			sc.Params[1].Color = [4]float32{0.1, 0.2, 0.95, 1}
+			sc.MarkPoolDirty(scene.DirtyTrackParams, 1, 1)
+			st, err = r.Render(sc, compileTestPlan(r, sc, tc.cull, true), gpu.Resources{})
+			if err != nil {
+				t.Fatalf("revealed Render: %v", err)
+			}
+			if err := r.Present(); err != nil {
+				t.Fatalf("revealed Present: %v", err)
+			}
+			if tc.cull == scene.CullCPU && st.Instances != 1 {
+				t.Fatalf("expected 1 instance for revealed ParamColor curve under CullCPU, got %d", st.Instances)
+			}
+			if _, _, _, ok := r.Readback(pix); !ok {
+				t.Fatal("revealed Readback failed")
+			}
+			if c := pxAt(pix, w, 32, 32); c[2] < 220 || c[0] > 45 || c[1] > 70 {
+				t.Fatalf("revealed curve center pixel = %v, want opaque blue", c)
+			}
+		})
+	}
+}

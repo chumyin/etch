@@ -97,6 +97,9 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 			continue
 		}
 		it := sc.Items[i]
+		if isParamColorTransparent(sc, it, flags) {
+			continue
+		}
 		isAxisRectClip := false
 		if it.ClipIdx >= 0 && int(it.ClipIdx) < len(sc.Clips) && sc.Transforms[xfIdx].IsAxisAligned != 0 && sc.Transforms[xfIdx].IsPersp == 0 {
 			if cn := sc.Clips[it.ClipIdx]; cn.Flags&uint32(ClipFlagAxisRect) != 0 && cn.ParentIdx < 0 {
@@ -152,6 +155,18 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 		BucketStart: bucketStart, BucketCount: uint32(len(dst.Buckets)) - bucketStart,
 		ScreenBounds: sb,
 	})
+}
+
+func isParamColorTransparent(sc *GPUScene, it Item, flags ItemFlags) bool {
+	if flags&FlagParamColor == 0 {
+		return false
+	}
+	k, pid, _ := UnpackItemKind(it.Kind)
+	if k == KindBackdrop || k == KindImage || k == KindGradient || k == KindCustom || (k == KindRect && it.Param[0] > 0) || pid == 0 || int(pid) >= len(sc.Params) {
+		return false
+	}
+	c := sc.Params[pid].Color
+	return c[3] <= 0 && c[0] == 0 && c[1] == 0 && c[2] == 0
 }
 
 func rectIntersects(a, b geom.RectF) bool {

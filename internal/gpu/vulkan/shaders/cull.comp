@@ -73,6 +73,18 @@ bool cull_project_hit(CullBounds b, Item it) {
     return false;
 }
 
+bool is_param_color_transparent(Item it, uint xfFlags) {
+    uint flags = xfFlags >> 16u;
+    if ((flags & FLAG_PARAM_COLOR) == 0u) return false;
+    uint kind = it.kind & 0xFFu;
+    if (kind == KIND_BACKDROP || kind == KIND_IMAGE || kind == KIND_GRADIENT || kind == KIND_CUSTOM ||
+        (kind == KIND_RECT && it.param.x > 0.0)) return false;
+    uint pid = (it.kind >> 8u) & 0xFFFFu;
+    if (pid == 0u || pid >= uint(params.length())) return false;
+    vec4 c = params[pid].color;
+    return c.w <= 0.0 && c.x == 0.0 && c.y == 0.0 && c.z == 0.0;
+}
+
 bool is_earlyz_opaque(Item it, uint xfFlags) {
     uint flags = xfFlags >> 16u;
     if ((it.kind & 0xFFu) != KIND_RECT || (flags & FLAG_OPAQUE_RECT) == 0u || it.param.x != 0.0) return false;
@@ -100,7 +112,7 @@ void main() {
         uint i = ck.firstItem + lid;
         CullBounds b = bounds[i];
         Item it = items[i];
-        if (cull_project_hit(b, it)) {
+        if (!is_param_color_transparent(it, b.xfFlags) && cull_project_hit(b, it)) {
             gAll = max(b.glyphCount, 1u);
             if (is_earlyz_opaque(it, b.xfFlags)) gOpq = 1u;
         }
@@ -151,7 +163,7 @@ void main() {
     if (lid < ck.itemCount) {
         CullBounds b = bounds[idx];
         Item it = items[idx];
-        if (cull_project_hit(b, it)) {
+        if (!is_param_color_transparent(it, b.xfFlags) && cull_project_hit(b, it)) {
             gAll = max(b.glyphCount, 1u);
             if (is_earlyz_opaque(it, b.xfFlags)) gOpq = 1u;
         }

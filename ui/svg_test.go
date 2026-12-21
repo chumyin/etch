@@ -1089,6 +1089,238 @@ func TestSVGMultiColorAndDuotoneDynamicL1Bindings(t *testing.T) {
 		assertBand(t, sr, 48, 12, 0, 0, 64, 64, 4, "multi-path duotone")
 		assertBand(t, sr, 48, 20, 0, 255, 0, 255, 4, "multi-path explicit green preserved")
 	})
+
+	t.Run("DynamicColorFromTransparentZeroRebuild", func(t *testing.T) {
+		// 4 vertical bands across 24x24:
+		//   [0..6):   currentColor alpha 1.0
+		//   [6..12):  currentColor opacity 0.25 (duotone)
+		//   [12..18): currentColor opacity 0 (must remain culled)
+		//   [18..24): explicit #00FF00
+		doc := mustParseTestSVG(t, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+			<rect x="0" y="0" width="6" height="24" fill="currentColor"/>
+			<rect x="6" y="0" width="6" height="24" fill="currentColor" opacity="0.25"/>
+			<rect x="12" y="0" width="6" height="24" fill="currentColor" opacity="0"/>
+			<rect x="18" y="0" width="6" height="24" fill="#00FF00"/>
+		</svg>`)
+
+		t.Run("EnvFgMix", func(t *testing.T) {
+			sr := software.NewRenderer(48, 32, 1)
+			surf := rt.NewSurface(sr, 48, 32, 1)
+			builds := 0
+			v := newView(surf, func(c *Ctx) {
+				builds++
+				btn := Box(c).Size(Px(32), Px(32))
+				hv := btn.HoverChannel(SpringSpec{Instant: true})
+				btn.Body(func() {
+					Provide(c, EnvFg(), Mix(c, blue.WithAlpha(0), blue, hv), func() {
+						SVG(c, doc, SVGOpts{Width: 24, Height: 24})
+					})
+				})
+			}, RootOpts{DisableTasks: true})
+			defer v.Detach()
+
+			now := time.Duration(0)
+			_, _ = v.stepFrame(0, now)
+			initialBuilds := builds
+
+			assertBand(t, sr, 48, 3, 0, 0, 0, 0, 0, "base transparent primary")
+			assertBand(t, sr, 48, 9, 0, 0, 0, 0, 0, "base transparent duotone")
+			assertBand(t, sr, 48, 15, 0, 0, 0, 0, 0, "base zero-opacity")
+			assertBand(t, sr, 48, 21, 0, 255, 0, 255, 4, "base explicit green")
+
+			surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 28, Y: 12}, now+8*time.Millisecond)
+			now += 16 * time.Millisecond
+			_, _ = v.stepFrame(16*time.Millisecond, now)
+
+			assertBand(t, sr, 48, 3, 0, 0, 255, 255, 4, "hovered primary")
+			assertBand(t, sr, 48, 9, 0, 0, 64, 64, 4, "hovered duotone")
+			assertBand(t, sr, 48, 15, 0, 0, 0, 0, 0, "hovered zero-opacity remains invisible")
+			assertBand(t, sr, 48, 21, 0, 255, 0, 255, 4, "hovered explicit green preserved")
+			if builds != initialBuilds {
+				t.Fatalf("expected 0 L2 rebuilds on transparent EnvFg(Mix) hover, got %d -> %d", initialBuilds, builds)
+			}
+		})
+
+		t.Run("DynamicTint", func(t *testing.T) {
+			sr := software.NewRenderer(48, 32, 1)
+			surf := rt.NewSurface(sr, 48, 32, 1)
+			builds := 0
+			v := newView(surf, func(c *Ctx) {
+				builds++
+				btn := Box(c).Size(Px(32), Px(32))
+				hv := btn.HoverChannel(SpringSpec{Instant: true})
+				btn.Body(func() {
+					SVG(c, doc, SVGOpts{Width: 24, Height: 24, Tint: Mix(c, blue.WithAlpha(0), blue, hv)})
+				})
+			}, RootOpts{DisableTasks: true})
+			defer v.Detach()
+
+			now := time.Duration(0)
+			_, _ = v.stepFrame(0, now)
+			initialBuilds := builds
+
+			assertBand(t, sr, 48, 3, 0, 0, 0, 0, 0, "base transparent tint primary")
+			assertBand(t, sr, 48, 9, 0, 0, 0, 0, 0, "base transparent tint duotone")
+			assertBand(t, sr, 48, 15, 0, 0, 0, 0, 0, "base transparent tint zero-opacity")
+			assertBand(t, sr, 48, 21, 0, 0, 0, 0, 0, "base transparent tint explicit")
+
+			surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 28, Y: 12}, now+8*time.Millisecond)
+			now += 16 * time.Millisecond
+			_, _ = v.stepFrame(16*time.Millisecond, now)
+
+			assertBand(t, sr, 48, 3, 0, 0, 255, 255, 4, "hovered tint primary")
+			assertBand(t, sr, 48, 9, 0, 0, 64, 64, 4, "hovered tint duotone")
+			assertBand(t, sr, 48, 15, 0, 0, 0, 0, 0, "hovered tint zero-opacity remains invisible")
+			assertBand(t, sr, 48, 21, 0, 0, 255, 255, 4, "hovered tint explicit")
+			if builds != initialBuilds {
+				t.Fatalf("expected 0 L2 rebuilds on transparent Tint hover, got %d -> %d", initialBuilds, builds)
+			}
+		})
+
+		t.Run("InteractiveFg", func(t *testing.T) {
+			sr := software.NewRenderer(48, 32, 1)
+			surf := rt.NewSurface(sr, 48, 32, 1)
+			builds := 0
+			v := newView(surf, func(c *Ctx) {
+				builds++
+				SVG(c, doc, SVGOpts{Width: 24, Height: 24}).Fg(Transparent()).Interactive(Interactive{
+					Hover:  Visual{}.Fg(blue),
+					Spring: SpringSpec{Instant: true},
+				})
+			}, RootOpts{DisableTasks: true})
+			defer v.Detach()
+
+			now := time.Duration(0)
+			_, _ = v.stepFrame(0, now)
+			initialBuilds := builds
+
+			assertBand(t, sr, 48, 3, 0, 0, 0, 0, 0, "base interactive transparent primary")
+			assertBand(t, sr, 48, 9, 0, 0, 0, 0, 0, "base interactive transparent duotone")
+
+			surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 12, Y: 12}, now+8*time.Millisecond)
+			now += 16 * time.Millisecond
+			_, _ = v.stepFrame(16*time.Millisecond, now)
+
+			assertBand(t, sr, 48, 3, 0, 0, 255, 255, 4, "hovered interactive primary")
+			assertBand(t, sr, 48, 9, 0, 0, 64, 64, 4, "hovered interactive duotone")
+			assertBand(t, sr, 48, 15, 0, 0, 0, 0, 0, "hovered interactive zero-opacity remains invisible")
+			assertBand(t, sr, 48, 21, 0, 255, 0, 255, 4, "hovered interactive explicit green preserved")
+			if builds != initialBuilds {
+				t.Fatalf("expected 0 L2 rebuilds on transparent Interactive.Fg hover, got %d -> %d", initialBuilds, builds)
+			}
+		})
+
+		t.Run("CurrentColorGradientStaysTransparent", func(t *testing.T) {
+			gradDoc := mustParseTestSVG(t, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+				<defs>
+					<linearGradient id="g">
+						<stop offset="0%" stop-color="currentColor"/>
+						<stop offset="100%" stop-color="currentColor"/>
+					</linearGradient>
+				</defs>
+				<rect x="0" y="0" width="24" height="24" fill="url(#g)"/>
+			</svg>`)
+			sr := software.NewRenderer(48, 32, 1)
+			surf := rt.NewSurface(sr, 48, 32, 1)
+			v := newView(surf, func(c *Ctx) {
+				btn := Box(c).Size(Px(32), Px(32))
+				hv := btn.HoverChannel(SpringSpec{Instant: true})
+				btn.Body(func() {
+					Provide(c, EnvFg(), Mix(c, blue.WithAlpha(0), blue, hv), func() {
+						SVG(c, gradDoc, SVGOpts{Width: 24, Height: 24})
+					})
+				})
+			}, RootOpts{DisableTasks: true})
+			defer v.Detach()
+
+			_, _ = v.stepFrame(0, 0)
+			assertBand(t, sr, 48, 12, 0, 0, 0, 0, 0, "currentColor gradient at alpha=0 stays transparent")
+		})
+
+		t.Run("AnimateFgFromAndToTransparent", func(t *testing.T) {
+			sr := software.NewRenderer(48, 32, 1)
+			surf := rt.NewSurface(sr, 48, 32, 1)
+			visible := NewState(false)
+			builds := 0
+			tr := TransitionSpec{Duration: 100 * time.Millisecond}
+
+			v := newView(surf, func(c *Ctx) {
+				builds++
+				fg := Transparent()
+				if visible.Get(c) {
+					fg = blue
+				}
+				Key(c, "anim-transparent", func() {
+					SVG(c, doc, SVGOpts{Width: 24, Height: 24}).Fg(fg).Animate(Anim{Transition: &tr})
+				})
+			}, RootOpts{DisableTasks: true})
+			defer v.Detach()
+
+			now := time.Duration(0)
+			_, _ = v.stepFrame(0, now)
+			assertBand(t, sr, 48, 3, 0, 0, 0, 0, 0, "initial transparent primary")
+			assertBand(t, sr, 48, 9, 0, 0, 0, 0, 0, "initial transparent duotone")
+			assertBand(t, sr, 48, 15, 0, 0, 0, 0, 0, "initial zero-opacity")
+			assertBand(t, sr, 48, 21, 0, 255, 0, 255, 2, "initial explicit green")
+
+			// Animate Transparent() -> blue.
+			visible.Set(true)
+			now += 16 * time.Millisecond
+			_, _ = v.stepFrame(16*time.Millisecond, now)
+			buildsAfterIn := builds
+
+			now += 40 * time.Millisecond
+			_, _ = v.stepFrame(40*time.Millisecond, now)
+			_, _, pb, pa := samplePixelRGBA(sr, 48, 3, 12)
+			if pb < 20 || pb > 235 || pa < 20 || pa > 235 {
+				t.Fatalf("fade-in mid-flight primary = (b=%d,a=%d), want intermediate blue alpha", pb, pa)
+			}
+			_, _, db, da := samplePixelRGBA(sr, 48, 9, 12)
+			if db < 4 || da < 4 || da >= pa {
+				t.Fatalf("fade-in mid-flight duotone = (b=%d,a=%d), want proportional 25%% alpha < primary %d", db, da, pa)
+			}
+			assertBand(t, sr, 48, 15, 0, 0, 0, 0, 0, "fade-in zero-opacity remains invisible")
+			assertBand(t, sr, 48, 21, 0, 255, 0, 255, 2, "fade-in explicit green preserved")
+
+			for range 12 {
+				now += 16 * time.Millisecond
+				_, _ = v.stepFrame(16*time.Millisecond, now)
+			}
+			assertBand(t, sr, 48, 3, 0, 0, 255, 255, 4, "fade-in settled primary")
+			assertBand(t, sr, 48, 9, 0, 0, 64, 64, 4, "fade-in settled duotone")
+			if builds != buildsAfterIn {
+				t.Fatalf("expected 0 L2 rebuilds during fade-in, got %d -> %d", buildsAfterIn, builds)
+			}
+
+			// Animate blue -> Transparent().
+			visible.Set(false)
+			now += 16 * time.Millisecond
+			_, _ = v.stepFrame(16*time.Millisecond, now)
+			buildsAfterOut := builds
+
+			now += 40 * time.Millisecond
+			_, _ = v.stepFrame(40*time.Millisecond, now)
+			_, _, ob, oa := samplePixelRGBA(sr, 48, 3, 12)
+			if ob < 20 || ob > 235 || oa < 20 || oa > 235 {
+				t.Fatalf("fade-out mid-flight primary = (b=%d,a=%d), want intermediate blue alpha", ob, oa)
+			}
+			assertBand(t, sr, 48, 21, 0, 255, 0, 255, 2, "fade-out explicit green preserved")
+
+			for range 12 {
+				now += 16 * time.Millisecond
+				_, _ = v.stepFrame(16*time.Millisecond, now)
+			}
+			assertBand(t, sr, 48, 3, 0, 0, 0, 0, 0, "fade-out settled primary")
+			assertBand(t, sr, 48, 9, 0, 0, 0, 0, 0, "fade-out settled duotone")
+			assertBand(t, sr, 48, 21, 0, 255, 0, 255, 2, "fade-out settled explicit green")
+			if builds != buildsAfterOut {
+				t.Fatalf("expected 0 L2 rebuilds during fade-out, got %d -> %d", buildsAfterOut, builds)
+			}
+			if got := surf.ChannelBank().ActiveAnimLeaseCount(); got != 0 {
+				t.Fatalf("expected 0 idle anim leases after settle, got %d", got)
+			}
+		})
+	})
 }
 
 func TestSVGBindNegativeScaleReflectionAndRebuildParity(t *testing.T) {

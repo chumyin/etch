@@ -116,6 +116,9 @@ func EmitSVGParams(enc *Encoder, doc *svg.Doc, rect geom.RectF, curOp float32, o
 	if enc == nil || doc == nil || rect.W <= 0 || rect.H <= 0 || curOp <= 0 {
 		return 0, 0, 0
 	}
+	if dynamicColor {
+		opts.PreserveDynamicPaint = true
+	}
 	s := acquireSVGSink()
 	s.enc = enc
 	s.curOp = curOp
@@ -220,11 +223,11 @@ func (s *svgEncoderSink) visit(op *svg.Op) {
 			s.emitPath(exp, svg.FillNonZero, op.Paint)
 		}
 	case svg.OpDrawText:
-		if s.drawText != nil && op.TextLayout != nil {
+		if s.curOp > 0 && s.drawText != nil && op.TextLayout != nil {
 			col := [4]float32{op.Paint.Color[0] * s.curOp, op.Paint.Color[1] * s.curOp, op.Paint.Color[2] * s.curOp, op.Paint.Color[3] * s.curOp}
 			before := s.enc.ItemCount()
 			s.drawText(op.TextX, op.TextY, op.TextLayout, col)
-			if s.dynColor && (s.overrideAll || op.Paint.CurrentColor) {
+			if s.dynColor && op.Paint.AlphaScale > 0 && (s.overrideAll || op.Paint.CurrentColor) {
 				if after := s.enc.ItemCount(); after > before {
 					if pid := s.allocColorParam(op.Paint.AlphaScale, col); pid != 0 {
 						for slot := uint32(before); slot < uint32(after); slot++ {
@@ -252,10 +255,12 @@ func (s *svgEncoderSink) emitPath(p svg.Path, rule svg.FillRule, paint svg.Paint
 		fl |= scene.FlagCurveEvenOdd
 	}
 	if paint.Kind == svg.PaintSolid {
-		if col := [4]float32{paint.Color[0] * s.curOp, paint.Color[1] * s.curOp, paint.Color[2] * s.curOp, paint.Color[3] * s.curOp}; col[3] > 0 {
-			h := s.enc.EmitCurve(shapeID, bbox, shared, fl, col)
+		col := [4]float32{paint.Color[0] * s.curOp, paint.Color[1] * s.curOp, paint.Color[2] * s.curOp, paint.Color[3] * s.curOp}
+		bindDyn := s.dynColor && paint.AlphaScale > 0 && (s.overrideAll || paint.CurrentColor)
+		if col[3] > 0 || bindDyn {
+			h := s.enc.emitCurve(shapeID, bbox, shared, fl, col, bindDyn)
 			s.emitted++
-			if s.dynColor && h.Gen != 0 && (s.overrideAll || paint.CurrentColor) {
+			if bindDyn && h.Gen != 0 {
 				if pid := s.allocColorParam(paint.AlphaScale, col); pid != 0 {
 					s.enc.SetItemParam(h.Slot, pid)
 				}

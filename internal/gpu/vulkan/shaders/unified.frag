@@ -456,6 +456,7 @@ void main() {
         float d = sd_quad_bezier(px, it.geom.xy, it.geom.zw, it.param.xy);
         col = baseColF * clamp(0.5 - (d - max(it.param.z, 0.0)) * pxPerDIP, 0.0, 1.0);
     } else if (kind == KIND_CURVE) {
+        if (baseColF.a <= 0.0 && baseColF.r == 0.0 && baseColF.g == 0.0 && baseColF.b == 0.0) discard;
         CurveShapeGPU sh = curveShapes[floatBitsToUint(it.param.x)];
         col = baseColF * eval_curve_fill_banded(px, pxPerDIP, (flags & FLAG_CURVE_EVENODD) != 0u, sh);
     }

@@ -228,7 +228,7 @@ func (d *Doc) emitWith(m geom.Transform2D, opts DrawOptions, out *Op, fn func(op
 					}
 					y := op.textPos[1] - lay.Lines[0].Baseline
 					col, isCur, alphaScale := resolveSolidPaint(op.paint, curCol, opts)
-					if col[3] > 0 || col[0] > 0 || col[1] > 0 || col[2] > 0 {
+					if keepSolidPaint(col, isCur, alphaScale, opts) {
 						*out = Op{
 							Kind:       OpDrawText,
 							TextX:      x,
@@ -275,10 +275,17 @@ func resolveSolidPaint(cp compiledPaint, curCol [4]float32, o DrawOptions) (col 
 	return [4]float32{}, false, 0
 }
 
+func keepSolidPaint(col [4]float32, isCurrent bool, alphaScale float32, o DrawOptions) bool {
+	if col[3] > 0 || col[0] > 0 || col[1] > 0 || col[2] > 0 {
+		return true
+	}
+	return o.PreserveDynamicPaint && alphaScale > 0 && (o.HasOverride || isCurrent)
+}
+
 func resolvePaint(cp compiledPaint, curCol [4]float32, o DrawOptions) (Paint, bool) {
 	if o.HasOverride || !cp.hasGrad {
 		col, isCur, alphaScale := resolveSolidPaint(cp, curCol, o)
-		if col[3] <= 0 && col[0] <= 0 && col[1] <= 0 && col[2] <= 0 {
+		if !keepSolidPaint(col, isCur, alphaScale, o) {
 			return Paint{}, false
 		}
 		return Paint{Kind: PaintSolid, Color: col, CurrentColor: isCur, AlphaScale: alphaScale}, true

@@ -155,6 +155,60 @@ func TestCPUDrawListBuilder(t *testing.T) {
 	}
 }
 
+func TestCPUDrawListBuilderSkipsTransparentParamColor(t *testing.T) {
+	t.Parallel()
+	var sc GPUScene
+	sc.Transforms = []TransformGPU{TransformGPUFrom2D(IdentityTransform(), 1, false)}
+	sc.Params = []ParamEntry{
+		{},
+		{Color: [4]float32{0, 0, 0, 0}},   // pid 1: transparent
+		{Color: [4]float32{0.5, 0, 0, 0}}, // pid 2: additive premul (rgb > 0)
+		{Color: [4]float32{0, 0, 1, 1}},   // pid 3: opaque blue
+	}
+	addItem := func(kind ItemKind, pid ParamID, flags ItemFlags, param [4]float32) {
+		sc.Items = append(sc.Items, Item{
+			Geom:    [4]float32{10, 10, 30, 30},
+			Param:   param,
+			Kind:    PackItemKind(kind, pid, 0),
+			ClipIdx: ClipNone,
+			XFFlags: PackXFFlags(0, flags),
+		})
+		sc.Bounds = append(sc.Bounds, CullBounds{
+			LX0: 10, LY0: 10, LX1: 40, LY1: 40,
+			XFFlags: PackXFFlags(0, flags), GlyphCount: 1, PSOBucket: BucketUnified,
+		})
+	}
+
+	addItem(KindCurve, 1, FlagParamColor, [4]float32{})              // 0: transparent curve -> culled
+	addItem(KindRect, 1, FlagParamColor, [4]float32{})               // 1: transparent borderless rect -> culled
+	addItem(KindRect, 1, FlagParamColor, [4]float32{1, 1, 1, 1})     // 2: bordered rect -> kept
+	addItem(KindBackdrop, 1, FlagParamColor, [4]float32{4, 0, 0, 0}) // 3: backdrop -> kept
+	addItem(KindCurve, 2, FlagParamColor, [4]float32{})              // 4: additive premul curve -> kept
+	addItem(KindCurve, 3, FlagParamColor, [4]float32{})              // 5: opaque curve -> kept
+
+	vp := geom.RectF{X: 0, Y: 0, W: 100, H: 100}
+	var builder CPUDrawListBuilder
+	var dl CPUDrawList
+	builder.Build(&sc, nil, vp, &dl)
+
+	want := []uint32{2, 3, 4, 5}
+	if len(dl.DrawIndices) != len(want) {
+		t.Fatalf("DrawIndices = %v, want %v", dl.DrawIndices, want)
+	}
+	for i, w := range want {
+		if dl.DrawIndices[i] != w {
+			t.Fatalf("DrawIndices[%d] = %d, want %d", i, dl.DrawIndices[i], w)
+		}
+	}
+
+	// Revealing pid 1 must restore items 0 and 1.
+	sc.Params[1].Color = [4]float32{0.2, 0.4, 0.8, 1}
+	builder.Build(&sc, nil, vp, &dl)
+	if len(dl.DrawIndices) != 6 {
+		t.Fatalf("DrawIndices after reveal = %v, want 6 items", dl.DrawIndices)
+	}
+}
+
 func TestEmitGlyphRunChunksInvariants(t *testing.T) {
 	t.Parallel()
 	var sc GPUScene

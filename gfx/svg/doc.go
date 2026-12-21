@@ -56,6 +56,10 @@ type DrawOptions struct {
 	// StrokeWidth overrides the stroke width (in viewBox/document units) of stroked operations when > 0.
 	// Zero keeps each operation's compiled stroke width.
 	StrokeWidth float32
+	// PreserveDynamicPaint keeps solid operations whose paint resolves from CurrentColor (or any
+	// non-zero-opacity solid operation when HasOverride is true) even when the initial resolved
+	// color is fully transparent, so runtime L1 color channels can animate from alpha 0.
+	PreserveDynamicPaint bool
 	// TextShaper shapes SVG <text> elements.
 	TextShaper TextShaper
 }
