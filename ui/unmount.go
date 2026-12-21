@@ -30,11 +30,11 @@ func (v *Root) freeSubtreeRec(id NodeID) {
 		v.freeScope(h.OwnedScope)
 		h.OwnedScope = 0
 	}
-	if h.ZOrder < 0 && h.Parent != 0 {
-		v.adjustNegZParent(h.Parent, false)
+	if h.ZOrder != 0 && h.Parent != 0 {
+		v.adjustZOrderParent(h.Parent, false)
 	}
-	if mask&sparseNegZParent != 0 {
-		delete(v.negZParents, id)
+	if mask&sparseZOrderParent != 0 {
+		delete(v.zOrderParents, id)
 	}
 	v.cleanupNodeFocusReaders(id)
 	if containsNodeID(v.hoverChain, id) || containsNodeID(v.inputAuxState.layoutHoverChain, id) {
@@ -204,7 +204,7 @@ func (v *Root) resetSparseForReuse(id NodeID, prevSparse uint32) {
 			v.grids[id] = g
 		}
 	}
-	v.hdr(id).SparseMask &= sparseNegZParent
+	v.hdr(id).SparseMask &= sparseZOrderParent
 }
 
 func (v *Root) freeScope(scID scopeID) {

@@ -124,7 +124,7 @@ type Root struct {
 	outsidePress                                                                                                                   map[NodeID]func(*InputEvent)
 	shortcuts                                                                                                                      []*shortcutEntry
 	dragChX, dragChY                                                                                                               rt.ChannelID
-	negZParents                                                                                                                    map[NodeID]uint32
+	zOrderParents                                                                                                                  map[NodeID]uint32
 	inputAuxState                                                                                                                  viewInputAux
 	dispatchL2Out                                                                                                                  input.EventOutcome
 	dispatchHasL2Out                                                                                                               bool
@@ -849,18 +849,29 @@ func (c *Ctx) allocFloatExpr(e floatExpr) uint32 {
 func (c *Ctx) floatExprAt(h uint32) (floatExpr, bool) {
 	return scopedExprAt(c, c.floatScratch, scopeFloatBuf, h, 10, 13, 9)
 }
-func (v *Root) adjustNegZParent(parent NodeID, inc bool) {
-	if v.negZParents == nil {
-		v.negZParents = make(map[NodeID]uint32, 4)
+func (v *Root) setNodeZOrder(id NodeID, z int32) {
+	hdr := v.hdr(id)
+	old := hdr.ZOrder
+	if old == z {
+		return
+	}
+	hdr.ZOrder = z
+	if (old != 0) != (z != 0) && hdr.Parent != 0 {
+		v.adjustZOrderParent(hdr.Parent, z != 0)
+	}
+}
+func (v *Root) adjustZOrderParent(parent NodeID, inc bool) {
+	if v.zOrderParents == nil {
+		v.zOrderParents = make(map[NodeID]uint32, 4)
 	}
 	if inc {
-		v.hdr(parent).SparseMask |= sparseNegZParent
-		v.negZParents[parent]++
-	} else if c := v.negZParents[parent]; c <= 1 {
-		v.hdr(parent).SparseMask &^= sparseNegZParent
-		delete(v.negZParents, parent)
+		v.hdr(parent).SparseMask |= sparseZOrderParent
+		v.zOrderParents[parent]++
+	} else if c := v.zOrderParents[parent]; c <= 1 {
+		v.hdr(parent).SparseMask &^= sparseZOrderParent
+		delete(v.zOrderParents, parent)
 	} else {
-		v.negZParents[parent] = c - 1
+		v.zOrderParents[parent] = c - 1
 	}
 }
 func (v *Root) resolvePendingFocusAndScroll() {

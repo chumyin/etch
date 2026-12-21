@@ -96,7 +96,7 @@ func (v *Root) syncPortalStack() {
 		}
 		pe.opts = opts
 		if pe.opts.ZOrder == 0 && v.hdr(pe.node).ZOrder < pe.zOrder {
-			v.hdr(pe.node).ZOrder = pe.zOrder
+			v.setNodeZOrder(pe.node, pe.zOrder)
 		}
 		if want := opts.Modal && v.isNodeVisibleInTree(pe.node); want != pe.modalActive {
 			if router != nil && want {

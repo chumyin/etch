@@ -262,7 +262,7 @@ func (v *Root) popParent(c *Ctx) {
 			curVis.HasOpacity = true
 		}
 		curSty := v.sty(rc.id)
-		curSparse := rn.SparseMask &^ sparseNegZParent
+		curSparse := rn.SparseMask &^ sparseZOrderParent
 		if staleMask := rc.prevSparse &^ curSparse; staleMask != 0 {
 			v.clearSparseBits(rc.id, staleMask)
 			if v.hasEmittedOnce {
@@ -383,10 +383,10 @@ func (v *Root) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		n := v.hdr(id)
 		if kind != nodeScope {
 			prevFlags := n.Flags
-			if n.ZOrder < 0 && n.Parent != 0 {
-				v.adjustNegZParent(n.Parent, false)
+			if n.ZOrder != 0 && n.Parent != 0 {
+				v.adjustZOrderParent(n.Parent, false)
 			}
-			prevSparse := n.SparseMask &^ sparseNegZParent
+			prevSparse := n.SparseMask &^ sparseZOrderParent
 			var prevCB colorBindNode
 			if prevSparse&sparseColorBind != 0 {
 				prevCB = v.colorBinds[id]

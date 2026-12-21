@@ -95,7 +95,7 @@ const (
 	sparseDragSource
 	sparseDropTarget
 	sparseOnLayout
-	sparseNegZParent
+	sparseZOrderParent
 	sparseHoverChannel
 	sparseAnim
 	sparseSticky

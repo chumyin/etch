@@ -331,13 +331,14 @@ func (b NodeBindings) Height(hF Channel) NodeBindings {
 
 func (h Node) ZOrder(z int32) Node {
 	if h.ok() {
-		old := h.c.v.hdr(h.id).ZOrder
-		h.c.v.hdr(h.id).ZOrder = z
-		if (old < 0) != (z < 0) && h.c.v.hdr(h.id).Parent != 0 {
-			h.c.v.adjustNegZParent(h.c.v.hdr(h.id).Parent, z < 0)
+		v := h.c.v
+		old := v.hdr(h.id).ZOrder
+		v.setNodeZOrder(h.id, z)
+		if old != z {
+			v.orderEmitDirty = true
 		}
-		h.c.v.hitOrderDirty = true
-		h.c.v.markVisualFacetDirty(h.id)
+		v.hitOrderDirty = true
+		v.markVisualFacetDirty(h.id)
 	}
 	return h
 }

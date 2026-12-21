@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"math"
 	"slices"
 
@@ -46,16 +47,18 @@ func (v *Root) emitChildrenZ(id NodeID, ws *emitWalkState, effZ int32, hasClip b
 		return false
 	}
 	childSkipped := false
-	if _, hasNegZ := v.negZParents[id]; hasNegZ {
+	if _, hasZ := v.zOrderParents[id]; hasZ {
 		var kids []NodeID
 		for ch := first; ch != 0; ch = v.hdr(ch).NextSibling {
 			if v.hdr(ch).Flags&nodeFlagPortal == 0 {
 				kids = append(kids, ch)
 			}
 		}
-		slices.SortStableFunc(kids, func(a, b NodeID) int { return int(v.hdr(a).ZOrder - v.hdr(b).ZOrder) })
+		slices.SortStableFunc(kids, func(a, b NodeID) int { return cmp.Compare(v.hdr(a).ZOrder, v.hdr(b).ZOrder) })
 		for _, ch := range kids {
-			if v.emitSubtreeZ(ch, ws, effZ, hasClip, clip) {
+			if v.hdr(ch).Flags&nodeFlagDeferredLayout != 0 {
+				childSkipped = true
+			} else if v.emitSubtreeZ(ch, ws, effZ, hasClip, clip) {
 				childSkipped = true
 			}
 		}
