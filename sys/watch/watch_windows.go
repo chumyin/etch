@@ -108,22 +108,47 @@ func startBackend(w *Watcher, _ config) (backend, error) {
 	}
 	be.remaining.Store(int32(len(watches)))
 
+	ready := make(chan error, len(be.watches))
 	for i := range be.watches {
 		be.wg.Add(1)
-		go be.watchRoot(be.watches[i])
+		go be.watchRoot(be.watches[i], ready)
+	}
+	var startErr error
+	for range be.watches {
+		if err := <-ready; err != nil && startErr == nil {
+			startErr = err
+		}
+	}
+	if startErr != nil {
+		_ = be.close()
+		return nil, startErr
 	}
 	return be, nil
 }
 
-func (b *windowsBackend) watchRoot(rw winRootWatch) {
+func (b *windowsBackend) watchRoot(rw winRootWatch, ready chan<- error) {
+	// Keep the goroutine pinned to one OS thread while overlapped I/O is
+	// pending: Windows cancels a thread's in-flight overlapped requests if the
+	// issuing OS thread exits.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	defer b.wg.Done()
 
 	buf := make([]byte, winBufferSize)
 	ov := new(windows.Overlapped)
 	handles := [2]windows.Handle{b.stopEvent, rw.ioEvent}
 
+	armed := false
+	signalReady := func(err error) {
+		if !armed {
+			armed = true
+			ready <- err
+		}
+	}
+
 	var rootErr error
 	defer func() {
+		signalReady(nil)
 		if rootErr != nil && !b.stopping.Load() {
 			b.errMu.Lock()
 			if b.firstErr == nil {
@@ -146,7 +171,12 @@ func (b *windowsBackend) watchRoot(rw winRootWatch) {
 			return
 		}
 		if err := windows.ResetEvent(rw.ioEvent); err != nil {
-			rootErr = fmt.Errorf("watch: ResetEvent: %w", err)
+			err = fmt.Errorf("watch: ResetEvent: %w", err)
+			if !armed {
+				signalReady(err)
+				return
+			}
+			rootErr = err
 			return
 		}
 		*ov = windows.Overlapped{HEvent: rw.ioEvent}
@@ -170,9 +200,15 @@ func (b *windowsBackend) watchRoot(rw winRootWatch) {
 			if b.stopping.Load() || errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
 				return
 			}
-			rootErr = fmt.Errorf("watch: ReadDirectoryChanges(%q): %w", rw.root.abs, err)
+			err = fmt.Errorf("watch: ReadDirectoryChanges(%q): %w", rw.root.abs, err)
+			if !armed {
+				signalReady(err)
+				return
+			}
+			rootErr = err
 			return
 		}
+		signalReady(nil)
 
 		idx, waitErr := windows.WaitForMultipleObjects(handles[:], false, windows.INFINITE)
 		if waitErr != nil {
