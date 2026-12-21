@@ -153,6 +153,11 @@ func (b *Backend) SubmitFrame(winID uint32, pkt *proto.FramePacket) (proto.Frame
 	return b.AwaitFrameAck(seq, 3*time.Second)
 }
 
+type sentImageState struct {
+	gen uint64
+	ver uint64
+}
+
 type sentPageKey struct {
 	kind scene.AtlasKind
 	page atlas.PageID
@@ -184,7 +189,7 @@ type RemoteRenderer struct {
 	sentFirst         bool
 	sentPage          map[sentPageKey]sentPageState
 	lastImgWriteEpoch uint64
-	sentImages        map[uint16]uint64
+	sentImages        map[uint16]sentImageState
 	liveImageIDs      map[uint16]struct{}
 	lastTexWriteEpoch uint64
 	lastTexEvictEpoch uint64
@@ -238,7 +243,7 @@ func NewWindowRenderer(b *Backend, winID uint32) *RemoteRenderer {
 		h:            h,
 		scale:        sc,
 		sentPage:     make(map[sentPageKey]sentPageState),
-		sentImages:   make(map[uint16]uint64),
+		sentImages:   make(map[uint16]sentImageState),
 		liveImageIDs: make(map[uint16]struct{}),
 		sentTextures: make(map[uint16]uint32),
 		liveTexIDs:   make(map[uint16]struct{}),
@@ -559,8 +564,9 @@ func (r *RemoteRenderer) collectImageDeltas(res gpu.Resources) {
 			return true
 		}
 		r.liveImageIDs[e.ID] = struct{}{}
-		if prevGen, ok := r.sentImages[e.ID]; !ok || prevGen != e.Generation {
-			r.sentImages[e.ID] = e.Generation
+		cur := sentImageState{gen: e.Generation, ver: e.Version}
+		if prev, ok := r.sentImages[e.ID]; !ok || prev != cur {
+			r.sentImages[e.ID] = cur
 			r.pkt.Resources.Images = append(r.pkt.Resources.Images, proto.ImageDelta{
 				ID:     e.ID,
 				Format: e.Format,

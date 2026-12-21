@@ -274,27 +274,43 @@ func (v *Root) DeleteTexture(h gpu.TextureHandle) bool {
 	return texs != nil && texs.DeleteHandle(h)
 }
 
+func imageToPremulRGBA(img image.Image) (w, h int, pix []byte, err error) {
+	if img == nil {
+		return 0, 0, nil, errors.New("nil image")
+	}
+	b := img.Bounds()
+	w, h = b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return 0, 0, nil, fmt.Errorf("invalid dimensions %dx%d", w, h)
+	}
+	if rgba, ok := img.(*image.RGBA); ok && b.Min == (image.Point{}) && rgba.Stride == w*4 && len(rgba.Pix) >= w*h*4 {
+		return w, h, rgba.Pix[:w*h*4], nil
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+	return w, h, dst.Pix, nil
+}
+
+func imageBytesFormat(format gpu.TextureFormat) (igpu.ImageFormat, error) {
+	switch format {
+	case gpu.TexFormatRGBA8Premul:
+		return igpu.FormatRGBA8Premul, nil
+	case gpu.TexFormatBGRA8Premul:
+		return igpu.FormatBGRA8Premul, nil
+	default:
+		return 0, fmt.Errorf("unsupported format %s", format)
+	}
+}
+
 // UploadImage uploads img into the view's GPU image cache, automatically converting
 // non-premultiplied or arbitrary image.Image implementations to premultiplied RGBA8.
 func (v *Root) UploadImage(img image.Image) (gpu.ImageHandle, error) {
 	if v == nil || v.surf == nil {
 		return gpu.ImageHandle{}, errViewNotAttached
 	}
-	if img == nil {
-		return gpu.ImageHandle{}, errors.New("ui: upload image failed: nil image")
-	}
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
-		return gpu.ImageHandle{}, fmt.Errorf("ui: upload image failed: invalid dimensions %dx%d", w, h)
-	}
-	var pix []byte
-	if rgba, ok := img.(*image.RGBA); ok && b.Min == (image.Point{}) && rgba.Stride == w*4 && len(rgba.Pix) >= w*h*4 {
-		pix = rgba.Pix[:w*h*4]
-	} else {
-		dst := image.NewRGBA(image.Rect(0, 0, w, h))
-		draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
-		pix = dst.Pix
+	w, h, pix, err := imageToPremulRGBA(img)
+	if err != nil {
+		return gpu.ImageHandle{}, fmt.Errorf("ui: upload image failed: %w", err)
 	}
 	out, ok := v.surf.Resources().Images.AllocHandle(w, h, w*4, igpu.FormatRGBA8Premul, pix)
 	if !ok {
@@ -312,14 +328,9 @@ func (v *Root) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat)
 	if w <= 0 || h <= 0 {
 		return gpu.ImageHandle{}, fmt.Errorf("ui: upload image bytes failed: invalid dimensions %dx%d", w, h)
 	}
-	var imgFmt igpu.ImageFormat
-	switch format {
-	case gpu.TexFormatRGBA8Premul:
-		imgFmt = igpu.FormatRGBA8Premul
-	case gpu.TexFormatBGRA8Premul:
-		imgFmt = igpu.FormatBGRA8Premul
-	default:
-		return gpu.ImageHandle{}, fmt.Errorf("ui: upload image bytes failed: unsupported format %s", format)
+	imgFmt, err := imageBytesFormat(format)
+	if err != nil {
+		return gpu.ImageHandle{}, fmt.Errorf("ui: upload image bytes failed: %w", err)
 	}
 	want := int64(w) * int64(h) * 4
 	if int64(len(data)) != want {
@@ -330,6 +341,71 @@ func (v *Root) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat)
 		return gpu.ImageHandle{}, fmt.Errorf("ui: upload image bytes (%dx%d) failed: image cache full", w, h)
 	}
 	return out, nil
+}
+
+// UpdateImage replaces the pixel payload of an existing uploaded image handle in
+// place without reallocating its GPU texture or changing h. img is converted to
+// premultiplied RGBA8 (matching UploadImage) and must match h's existing
+// dimensions and RGBA8Premul format. On success, the owning surface is marked
+// dirty and woken so existing ui.Image nodes redraw the updated pixels.
+func (v *Root) UpdateImage(h gpu.ImageHandle, img image.Image) error {
+	if v == nil || v.surf == nil {
+		return errViewNotAttached
+	}
+	if !h.Valid() {
+		return errors.New("ui: update image failed: invalid handle")
+	}
+	w, hgt, pix, err := imageToPremulRGBA(img)
+	if err != nil {
+		return fmt.Errorf("ui: update image failed: %w", err)
+	}
+	imgs := v.surf.ResolvedResources().Images
+	if imgs == nil {
+		return fmt.Errorf("ui: update image failed: %w", igpu.ErrImageInvalidHandle)
+	}
+	if err := imgs.UpdateHandle(h, w, hgt, w*4, igpu.FormatRGBA8Premul, pix); err != nil {
+		return fmt.Errorf("ui: update image failed: %w", err)
+	}
+	if !v.detached.Load() {
+		v.surf.InvalidateResources()
+	}
+	return nil
+}
+
+// UpdateImageBytes replaces the pixel payload of an existing uploaded image handle
+// in place without reallocating its GPU texture or changing h. w, hgt, and format
+// must match h's existing dimensions and format, and len(data) must equal w*hgt*4.
+// On success, the owning surface is marked dirty and woken so existing ui.Image
+// nodes redraw the updated pixels.
+func (v *Root) UpdateImageBytes(h gpu.ImageHandle, w, hgt int, data []byte, format gpu.TextureFormat) error {
+	if v == nil || v.surf == nil {
+		return errViewNotAttached
+	}
+	if !h.Valid() {
+		return errors.New("ui: update image bytes failed: invalid handle")
+	}
+	if w <= 0 || hgt <= 0 {
+		return fmt.Errorf("ui: update image bytes failed: invalid dimensions %dx%d", w, hgt)
+	}
+	imgFmt, err := imageBytesFormat(format)
+	if err != nil {
+		return fmt.Errorf("ui: update image bytes failed: %w", err)
+	}
+	want := int64(w) * int64(hgt) * 4
+	if int64(len(data)) != want {
+		return fmt.Errorf("ui: update image bytes failed: buffer length %d != %dx%dx4 (%d)", len(data), w, hgt, want)
+	}
+	imgs := v.surf.ResolvedResources().Images
+	if imgs == nil {
+		return fmt.Errorf("ui: update image bytes failed: %w", igpu.ErrImageInvalidHandle)
+	}
+	if err := imgs.UpdateHandle(h, w, hgt, w*4, imgFmt, data); err != nil {
+		return fmt.Errorf("ui: update image bytes failed: %w", err)
+	}
+	if !v.detached.Load() {
+		v.surf.InvalidateResources()
+	}
+	return nil
 }
 
 // DeleteImage removes a retained uploaded image handle.
@@ -354,6 +430,8 @@ type Resources interface {
 	DeleteTexture(h gpu.TextureHandle) bool
 	UploadImage(img image.Image) (gpu.ImageHandle, error)
 	UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error)
+	UpdateImage(h gpu.ImageHandle, img image.Image) error
+	UpdateImageBytes(h gpu.ImageHandle, w, hgt int, data []byte, format gpu.TextureFormat) error
 	DeleteImage(h gpu.ImageHandle) bool
 }
 

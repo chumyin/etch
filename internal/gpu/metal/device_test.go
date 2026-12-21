@@ -7,6 +7,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/gfx/atlas"
 	"ekesti.dev/etch/internal/gfx/gpu"
 	"ekesti.dev/etch/internal/gfx/scene"
@@ -214,5 +215,139 @@ func TestMetalPrewarmSharedDevice(t *testing.T) {
 		if devs[i] == nil || devs[i] != devs[0] {
 			t.Fatalf("expected identical non-nil shared device, got[%d]=%p want=%p", i, devs[i], devs[0])
 		}
+	}
+}
+
+func TestMetalImageUpdateInPlaceLive(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatalf("NewDevice failed: %v", err)
+	}
+	defer dev.Close()
+
+	// 1. Direct upload store check: UpdateHandle reuses the exact same MTLTexture without retiring it.
+	if dev.hasUnifiedMemory {
+		store := newStagedUploadStoreWithMode(dev.mtlDev, true)
+		defer store.destroy()
+
+		imgs := gpu.NewImageCache(1 << 20)
+		red := make([]byte, 4*4*4)
+		blue := make([]byte, 4*4*4)
+		for i := 0; i < len(red); i += 4 {
+			red[i+0], red[i+3] = 0xEE, 0xFF
+			blue[i+2], blue[i+3] = 0xDD, 0xFF
+		}
+		h, ok := imgs.AllocHandle(4, 4, 16, gpu.FormatRGBA8Premul, red)
+		if !ok {
+			t.Fatal("AllocHandle failed")
+		}
+		id := gpu.ImageID(h)
+
+		store.beginFrame(0, 0)
+		tex1 := store.ensureImage(imgs, id, 1)
+		if tex1 == 0 {
+			t.Fatal("initial ensureImage returned 0")
+		}
+		if err := imgs.UpdateHandle(h, 4, 4, 16, gpu.FormatRGBA8Premul, blue); err != nil {
+			t.Fatalf("UpdateHandle failed: %v", err)
+		}
+		tex2 := store.ensureImage(imgs, id, 2)
+		if tex2 != tex1 || len(store.retiredObjs[0]) != 0 {
+			t.Fatalf("in-place UpdateHandle should reuse MTLTexture without retiring: t1=%v t2=%v retired=%d", tex1, tex2, len(store.retiredObjs[0]))
+		}
+		got := make([]byte, 64)
+		texGetBytes(tex2, unsafe.Pointer(&got[0]), 16, mtlRegion{Size: mtlSize{W: 4, H: 4, D: 1}}, 0)
+		for i := range got {
+			if got[i] != blue[i] {
+				t.Fatalf("in-place updated Metal texture byte %d = %02x, want %02x", i, got[i], blue[i])
+			}
+		}
+	}
+
+	// 2. Full offscreen Metal render pass: verify live pixels change on UpdateHandle with zero texture reallocation.
+	r, err := NewOffscreenRenderer(32, 32, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer failed: %v", err)
+	}
+	defer r.Destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	red := make([]byte, 4*4*4)
+	blue := make([]byte, 4*4*4)
+	for i := 0; i < len(red); i += 4 {
+		red[i+0], red[i+3] = 255, 255
+		blue[i+2], blue[i+3] = 255, 255
+	}
+	h, ok := imgs.AllocHandle(4, 4, 16, gpu.FormatRGBA8Premul, red)
+	if !ok {
+		t.Fatal("AllocHandle failed")
+	}
+	imgID := gpu.ImageID(h)
+
+	sc := &scene.GPUScene{
+		Scale:         1,
+		LayoutWidth:   32,
+		LayoutHeight:  32,
+		ClearColor:    [4]float32{0, 0, 0, 1},
+		SceneFlags:    scene.SceneFlagHasImages,
+		FullPoolDirty: true,
+		Transforms:    []scene.TransformGPU{scene.TransformGPUFrom2D(geom.Identity(), 1, false)},
+		Items: []scene.Item{
+			{
+				Geom:    [4]float32{0, 0, 32, 32},
+				Color0:  [4]float32{1, 1, 1, 1},
+				Param:   [4]float32{0, 0, 1, 1},
+				Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(imgID), 0),
+				ClipIdx: scene.ClipNone,
+				XFFlags: scene.PackXFFlags(0, 0),
+			},
+		},
+		Bounds: []scene.CullBounds{
+			{LX0: 0, LY0: 0, LX1: 32, LY1: 32, XFFlags: scene.PackXFFlags(0, 0), GlyphCount: 1},
+		},
+		Spans: []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: 1, Bounds: geom.RectF{W: 32, H: 32}, LayerOpIdx: -1},
+		},
+	}
+
+	var comp gpu.RDGCompiler
+	var plan gpu.RDGPlan
+	comp.Compile(sc, r.Caps(), scene.CullCPU, geom.RectF{W: 32, H: 32}, &plan)
+	res := gpu.Resources{Images: imgs}
+
+	if _, err := r.Render(sc, &plan, res); err != nil {
+		t.Fatalf("Metal Render frame 1 failed: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Metal Present frame 1 failed: %v", err)
+	}
+	texBefore := r.store.images[imgID].tex
+	if texBefore == 0 {
+		t.Fatal("expected cached Metal texture after frame 1")
+	}
+	var pix []byte
+	_, _, rgba1 := gpu.ReadbackPixels(r, 32, 32, &pix)
+	off := (16*32 + 16) * 4
+	if rgba1[off+0] < 240 || rgba1[off+2] > 15 || rgba1[off+3] < 240 {
+		t.Fatalf("frame 1 center pixel = %v, want red", rgba1[off:off+4])
+	}
+
+	// Update pixels in place to solid blue and re-render with the exact same ImageHandle.
+	if err := imgs.UpdateHandle(h, 4, 4, 16, gpu.FormatRGBA8Premul, blue); err != nil {
+		t.Fatalf("UpdateHandle(blue) failed: %v", err)
+	}
+	if _, err := r.Render(sc, &plan, res); err != nil {
+		t.Fatalf("Metal Render frame 2 failed: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Metal Present frame 2 failed: %v", err)
+	}
+	texAfter := r.store.images[imgID].tex
+	if texAfter != texBefore {
+		t.Fatalf("Metal texture reallocated on in-place update: before=%v after=%v", texBefore, texAfter)
+	}
+	_, _, rgba2 := gpu.ReadbackPixels(r, 32, 32, &pix)
+	if rgba2[off+0] > 15 || rgba2[off+2] < 240 || rgba2[off+3] < 240 {
+		t.Fatalf("frame 2 center pixel = %v, want blue", rgba2[off:off+4])
 	}
 }

@@ -1264,3 +1264,90 @@ func TestD3D12OffscreenLayerMatchesDirectPixelGrid(t *testing.T) {
 	checkBand("mismatchH-mid", 570, 519, 525)
 	checkBand("mismatchH-bot", 700, 902, 908)
 }
+
+func TestD3D12ImageUpdateInPlaceLive(t *testing.T) {
+	r, err := NewOffscreenRenderer(32, 32, 1)
+	if err != nil {
+		t.Skipf("d3d12 unavailable: %v", err)
+	}
+	defer r.Destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	red := make([]byte, 4*4*4)
+	blue := make([]byte, 4*4*4)
+	for i := 0; i < len(red); i += 4 {
+		red[i+0], red[i+3] = 255, 255
+		blue[i+2], blue[i+3] = 255, 255
+	}
+	h, ok := imgs.AllocHandle(4, 4, 16, gpu.FormatRGBA8Premul, red)
+	if !ok {
+		t.Fatal("AllocHandle failed")
+	}
+	imgID := gpu.ImageID(h)
+
+	sc := &scene.GPUScene{
+		Scale:         1,
+		LayoutWidth:   32,
+		LayoutHeight:  32,
+		ClearColor:    [4]float32{0, 0, 0, 1},
+		SceneFlags:    scene.SceneFlagHasImages,
+		FullPoolDirty: true,
+		Transforms:    []scene.TransformGPU{scene.TransformGPUFrom2D(geom.Identity(), 1, false)},
+		Items: []scene.Item{
+			{
+				Geom:    [4]float32{0, 0, 32, 32},
+				Color0:  [4]float32{1, 1, 1, 1},
+				Param:   [4]float32{0, 0, 1, 1},
+				Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(imgID), 0),
+				ClipIdx: scene.ClipNone,
+				XFFlags: scene.PackXFFlags(0, 0),
+			},
+		},
+		Bounds: []scene.CullBounds{
+			{LX0: 0, LY0: 0, LX1: 32, LY1: 32, XFFlags: scene.PackXFFlags(0, 0), GlyphCount: 1},
+		},
+		Spans: []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: 1, Bounds: geom.RectF{W: 32, H: 32}, LayerOpIdx: -1},
+		},
+	}
+
+	var comp gpu.RDGCompiler
+	var plan gpu.RDGPlan
+	comp.Compile(sc, r.Caps(), scene.CullCPU, geom.RectF{W: 32, H: 32}, &plan)
+	res := gpu.Resources{Images: imgs}
+
+	if _, err := r.Render(sc, &plan, res); err != nil {
+		t.Fatalf("D3D12 Render frame 1 failed: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("D3D12 Present frame 1 failed: %v", err)
+	}
+	gt1 := r.store.images[imgID]
+	if gt1.tex.res == 0 || gt1.tex.srvIdx == 0 {
+		t.Fatal("expected cached D3D12 texture after frame 1")
+	}
+	var pix []byte
+	_, _, rgba1 := gpu.ReadbackPixels(r, 32, 32, &pix)
+	off := (16*32 + 16) * 4
+	if rgba1[off+0] < 240 || rgba1[off+2] > 15 || rgba1[off+3] < 240 {
+		t.Fatalf("frame 1 center pixel = %v, want red", rgba1[off:off+4])
+	}
+
+	if err := imgs.UpdateHandle(h, 4, 4, 16, gpu.FormatRGBA8Premul, blue); err != nil {
+		t.Fatalf("UpdateHandle(blue) failed: %v", err)
+	}
+	if _, err := r.Render(sc, &plan, res); err != nil {
+		t.Fatalf("D3D12 Render frame 2 failed: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("D3D12 Present frame 2 failed: %v", err)
+	}
+	gt2 := r.store.images[imgID]
+	if gt2.tex.res != gt1.tex.res || gt2.tex.srvIdx != gt1.tex.srvIdx {
+		t.Fatalf("D3D12 texture reallocated on in-place update: (%v,%d) -> (%v,%d)", gt1.tex.res, gt1.tex.srvIdx, gt2.tex.res, gt2.tex.srvIdx)
+	}
+	_, _, rgba2 := gpu.ReadbackPixels(r, 32, 32, &pix)
+	if rgba2[off+0] > 15 || rgba2[off+2] < 240 || rgba2[off+3] < 240 {
+		t.Fatalf("frame 2 center pixel = %v, want blue", rgba2[off:off+4])
+	}
+}

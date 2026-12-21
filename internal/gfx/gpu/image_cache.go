@@ -1,8 +1,21 @@
 package gpu
 
 import (
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
+)
+
+var (
+	// ErrImageInvalidHandle reports an invalid, stale, deleted, or evicted ImageHandle.
+	ErrImageInvalidHandle = errors.New("gpu: invalid or stale image handle")
+	// ErrImageInvalidInput reports invalid image dimensions, stride, or buffer length.
+	ErrImageInvalidInput = errors.New("gpu: invalid image dimensions or buffer")
+	// ErrImageDimensionsMismatch reports UpdateHandle dimensions differing from the resident entry.
+	ErrImageDimensionsMismatch = errors.New("gpu: image dimensions mismatch")
+	// ErrImageFormatMismatch reports UpdateHandle format differing from the resident entry.
+	ErrImageFormatMismatch = errors.New("gpu: image format mismatch")
 )
 
 // DefaultImageCacheBudget caps decoded image backing storage at 128 MiB.
@@ -25,10 +38,24 @@ func (f ImageFormat) BytesPerPixel() int {
 	return 4
 }
 
+func (f ImageFormat) String() string {
+	switch f {
+	case FormatRGBA8Premul:
+		return "rgba8"
+	case FormatBGRA8Premul:
+		return "bgra8"
+	case FormatA8:
+		return "a8"
+	default:
+		return fmt.Sprintf("format(%d)", f)
+	}
+}
+
 // ImageEntry holds CPU-retained pixels and lifecycle metadata for an image ID.
 type ImageEntry struct {
 	Pix        []byte
 	Generation uint64
+	Version    uint64
 	LastFrame  uint64
 	ByteSize   uint64
 	Width      int
@@ -281,8 +308,10 @@ func (c *ImageCache) putLockedWithGen(id uint16, gen uint64, width, height, stri
 			c.volatileAmt -= n.entry.ByteSize
 			n.entry.Volatile = false
 		}
-		// Replacing an existing entry invalidates prior generation references on backends.
-		c.evictEpoch.Add(1)
+		// Replacing an existing entry with a new generation invalidates prior generation references on backends.
+		if n.entry.Generation != gen {
+			c.evictEpoch.Add(1)
+		}
 		c.moveToFront(idx)
 	} else {
 		idx = c.allocNode()
@@ -297,6 +326,9 @@ func (c *ImageCache) putLockedWithGen(id uint16, gen uint64, width, height, stri
 	e.Stride = minStride
 	e.Format = format
 	e.Generation = gen
+	if e.Version++; e.Version == 0 {
+		e.Version = 1
+	}
 	e.LastFrame = c.frame.Load()
 	e.ByteSize = byteSize
 	if pinned {
@@ -406,6 +438,66 @@ func (c *ImageCache) AllocHandle(width, height, stride int, format ImageFormat, 
 // under a single lock so concurrent trims cannot evict it before pinning.
 func (c *ImageCache) AllocPinned(width, height, stride int, format ImageFormat, pix []byte) (ImageHandle, bool) {
 	return c.allocAndPut(width, height, stride, format, pix, true)
+}
+
+// UpdateHandle replaces the pixel payload of an existing resident entry in place
+// while preserving its ImageHandle (ID and Generation). Dimensions and format must
+// match the resident entry; Version and WriteEpoch are incremented so GPU backends
+// re-upload into their existing texture without reallocating handles or slots.
+func (c *ImageCache) UpdateHandle(h ImageHandle, width, height, stride int, format ImageFormat, pix []byte) error {
+	if c == nil {
+		return ErrImageInvalidHandle
+	}
+	id, gen := ImageHandleParts(h)
+	if id == 0 || gen == 0 {
+		return ErrImageInvalidHandle
+	}
+	effStride, minStride, byteSize, ok := validateImageInput(width, height, stride, format, pix)
+	if !ok {
+		return ErrImageInvalidInput
+	}
+
+	c.mu.Lock()
+	idx, exists := c.index[id]
+	if !exists || c.nodes[idx].entry.Generation != gen {
+		c.mu.Unlock()
+		return ErrImageInvalidHandle
+	}
+	e := &c.nodes[idx].entry
+	if e.Width != width || e.Height != height {
+		wantW, wantH := e.Width, e.Height
+		c.mu.Unlock()
+		return fmt.Errorf("%w: got %dx%d, want %dx%d", ErrImageDimensionsMismatch, width, height, wantW, wantH)
+	}
+	if e.Format != format {
+		wantFmt := e.Format
+		c.mu.Unlock()
+		return fmt.Errorf("%w: got %s, want %s", ErrImageFormatMismatch, format, wantFmt)
+	}
+
+	// Always allocate a fresh slice so concurrent snapshots returned by Get are never mutated in place.
+	buf := make([]byte, byteSize)
+	if effStride == minStride {
+		copy(buf, pix[:byteSize])
+	} else {
+		for y := 0; y < height; y++ {
+			copy(buf[y*minStride:(y+1)*minStride], pix[y*effStride:y*effStride+minStride])
+		}
+	}
+	e.Pix = buf
+	e.Stride = minStride
+	if e.Version++; e.Version == 0 {
+		e.Version = 1
+	}
+	e.LastFrame = c.frame.Load()
+	if e.Volatile {
+		c.volatileAmt -= e.ByteSize
+		e.Volatile = false
+	}
+	c.moveToFront(idx)
+	c.writeEpoch.Add(1)
+	c.mu.Unlock()
+	return nil
 }
 
 // Handle returns the current ImageHandle for id if resident.

@@ -33,11 +33,11 @@ type (
 		syncValue        uint64
 	}
 	gpuImageTex struct {
-		tex                               id
-		w, h                              int
-		fmt                               gpu.ImageFormat
-		pixelFmt, gen, lastUsed, byteSize uint64
-		volatile                          bool
+		tex                                    id
+		w, h                                   int
+		fmt                                    gpu.ImageFormat
+		pixelFmt, gen, ver, lastUsed, byteSize uint64
+		volatile                               bool
 	}
 	exportRT struct {
 		tex       id
@@ -348,13 +348,22 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		gt.tex, reup = 0, true
 	}
 	if !reup {
+		if gt.ver != entry.Version {
+			// Reuse gt.tex in place without MTLTexture reallocation.
+			// On UMA with an active command buffer, stage through the FIFO blit
+			// encoder so in-flight GPU frames never race with CPU texReplaceRegion.
+			forceBlit := s.useSharedTextures && s.activeCmd != 0
+			if s.uploadRegionMode(gt.tex, mtlOrigin{}, entry.Width, entry.Height, entry.Stride, rb, entry.Pix, forceBlit) {
+				gt.ver = entry.Version
+			}
+		}
 		gt.lastUsed = curFrame
 		s.images[imageID] = gt
 		return gt.tex
 	}
 	if tex := s.uploadNewTex2D(pf, entry.Width, entry.Height, entry.Pix, entry.Stride, rb, swz); tex != 0 {
 		s.retireObj(gt.tex)
-		s.images[imageID] = gpuImageTex{tex, entry.Width, entry.Height, entry.Format, pf, entry.Generation, curFrame, uint64(rb * entry.Height), false}
+		s.images[imageID] = gpuImageTex{tex, entry.Width, entry.Height, entry.Format, pf, entry.Generation, entry.Version, curFrame, uint64(rb * entry.Height), false}
 		return tex
 	}
 	return 0

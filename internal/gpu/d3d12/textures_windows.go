@@ -40,9 +40,9 @@ type gpuAtlasPage struct {
 }
 
 type gpuImageTex struct {
-	tex           gpuTex
-	fmt           gpu.ImageFormat
-	gen, lastUsed uint64
+	tex                gpuTex
+	fmt                gpu.ImageFormat
+	gen, ver, lastUsed uint64
 }
 
 type gpuExtTex struct {
@@ -460,6 +460,11 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 	}
 	gt, exists := s.images[imageID]
 	if exists && gt.tex.w == entry.Width && gt.tex.h == entry.Height && gt.tex.fmt == pf && gt.fmt == entry.Format && gt.gen == entry.Generation && gt.tex.res != 0 {
+		if gt.ver != entry.Version {
+			if s.uploadRegion(&gt.tex, 0, 0, entry.Width, entry.Height, entry.Stride, rb, entry.Pix, false) {
+				gt.ver = entry.Version
+			}
+		}
 		gt.lastUsed = curFrame
 		s.images[imageID] = gt
 		return gt.tex
@@ -467,7 +472,7 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 	if t := s.uploadNewTex2D(pf, entry.Width, entry.Height, entry.Pix, entry.Stride, rb, compMap); t.res != 0 {
 		t.inTexTable = true
 		s.retireTex(gt.tex)
-		s.images[imageID] = gpuImageTex{tex: t, fmt: entry.Format, gen: entry.Generation, lastUsed: curFrame}
+		s.images[imageID] = gpuImageTex{tex: t, fmt: entry.Format, gen: entry.Generation, ver: entry.Version, lastUsed: curFrame}
 		return t
 	}
 	return gpuTex{}

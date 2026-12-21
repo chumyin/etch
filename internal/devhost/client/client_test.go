@@ -13,6 +13,7 @@ import (
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/gfx/gpu"
 	"ekesti.dev/etch/internal/os/driver"
 )
 
@@ -923,5 +924,60 @@ func TestRemoteWindowSetTextInputDedup(t *testing.T) {
 	<-done
 	if len(ops) != 3 {
 		t.Fatalf("expected 3 deduplicated SurfOpSetTextInput packets, got %d: %+v", len(ops), ops)
+	}
+}
+
+func TestRemoteRendererStreamsInPlaceImageUpdate(t *testing.T) {
+	t.Parallel()
+
+	rr := NewWindowRenderer(nil, 1)
+	srcImgs := gpu.NewImageCache(64 * 1024)
+	dstImgs := gpu.NewImageCache(64 * 1024)
+
+	red := []byte{255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255}
+	blue := []byte{0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255}
+	h, ok := srcImgs.AllocHandle(2, 2, 8, gpu.FormatRGBA8Premul, red)
+	if !ok {
+		t.Fatal("AllocHandle failed")
+	}
+	id, gen := gpu.ImageHandleParts(h)
+
+	// Frame 1: initial upload delta streamed and applied to host mirror.
+	rr.pkt.Resources.Images = rr.pkt.Resources.Images[:0]
+	rr.collectImageDeltas(gpu.Resources{Images: srcImgs})
+	rr.sentFirst = true
+	if len(rr.pkt.Resources.Images) != 1 {
+		t.Fatalf("frame 1 image deltas = %d, want 1", len(rr.pkt.Resources.Images))
+	}
+	proto.ApplyResourcesWithOffset(gpu.Resources{Images: dstImgs}, rr.pkt.Resources, 100)
+	e1, ok := dstImgs.Get(id, 0)
+	if !ok || e1.Generation != gen+100 || e1.Pix[0] != 255 || e1.Pix[2] != 0 {
+		t.Fatalf("host mirror after frame 1 = (%+v, %v), want gen=%d red", e1, ok, gen+100)
+	}
+
+	// Steady frame: zero deltas.
+	rr.pkt.Resources.Images = rr.pkt.Resources.Images[:0]
+	rr.collectImageDeltas(gpu.Resources{Images: srcImgs})
+	if len(rr.pkt.Resources.Images) != 0 {
+		t.Fatalf("steady frame image deltas = %d, want 0", len(rr.pkt.Resources.Images))
+	}
+
+	// Frame 2: in-place UpdateHandle preserves Generation and bumps Version.
+	evictBefore := dstImgs.EvictEpoch()
+	if err := srcImgs.UpdateHandle(h, 2, 2, 8, gpu.FormatRGBA8Premul, blue); err != nil {
+		t.Fatalf("UpdateHandle failed: %v", err)
+	}
+	rr.pkt.Resources.Images = rr.pkt.Resources.Images[:0]
+	rr.collectImageDeltas(gpu.Resources{Images: srcImgs})
+	if len(rr.pkt.Resources.Images) != 1 {
+		t.Fatalf("in-place update image deltas = %d, want 1", len(rr.pkt.Resources.Images))
+	}
+	proto.ApplyResourcesWithOffset(gpu.Resources{Images: dstImgs}, rr.pkt.Resources, 100)
+	e2, ok := dstImgs.Get(id, 0)
+	if !ok || e2.Generation != e1.Generation || e2.Version <= e1.Version || e2.Pix[0] != 0 || e2.Pix[2] != 255 {
+		t.Fatalf("host mirror after UpdateHandle = (%+v, %v), want gen=%d ver>%d blue", e2, ok, e1.Generation, e1.Version)
+	}
+	if dstImgs.EvictEpoch() != evictBefore {
+		t.Fatalf("same-gen host mirror PutSnapshot unexpectedly bumped EvictEpoch: %d -> %d", evictBefore, dstImgs.EvictEpoch())
 	}
 }

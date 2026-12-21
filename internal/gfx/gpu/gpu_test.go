@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"errors"
 	"image"
 	"sync"
 	"testing"
@@ -361,5 +362,104 @@ func TestImageCacheWriteEpochForEachAndPutSnapshot(t *testing.T) {
 
 	if !src.Delete(7) || src.WriteEpoch() <= ep1 {
 		t.Fatalf("Delete did not advance WriteEpoch: prev=%d cur=%d", ep1, src.WriteEpoch())
+	}
+}
+
+func TestImageCacheUpdateHandleInPlace(t *testing.T) {
+	t.Parallel()
+
+	c := NewImageCache(64 * 1024)
+	red := make([]byte, 4*4*4)
+	blue := make([]byte, 4*4*4)
+	for i := 0; i < len(red); i += 4 {
+		red[i+0], red[i+3] = 255, 255
+		blue[i+2], blue[i+3] = 255, 255
+	}
+
+	h, ok := c.AllocHandle(4, 4, 16, FormatRGBA8Premul, red)
+	if !ok || !h.Valid() {
+		t.Fatalf("AllocHandle failed: %+v %v", h, ok)
+	}
+	id, gen := ImageHandleParts(h)
+	e0, ok := c.Get(id, 1)
+	if !ok || e0.Generation != gen || e0.Version == 0 {
+		t.Fatalf("initial Get = (%+v, %v), want gen=%d ver>0", e0, ok, gen)
+	}
+
+	// Mark cold volatile to confirm UpdateHandle clears volatile state.
+	c.AdvanceFrame()
+	if marked, _ := c.MarkColdVolatile(100, 10); marked != 1 {
+		t.Fatalf("expected 1 volatile entry, got %d", marked)
+	}
+	we0, ee0, used0 := c.WriteEpoch(), c.EvictEpoch(), c.UsedBytes()
+
+	// In-place update preserves ID, Generation, and UsedBytes; bumps Version & WriteEpoch only.
+	if err := c.UpdateHandle(h, 4, 4, 16, FormatRGBA8Premul, blue); err != nil {
+		t.Fatalf("UpdateHandle failed: %v", err)
+	}
+	e1, ok := c.Get(id, 2)
+	if !ok || e1.Generation != gen || e1.Version <= e0.Version || e1.Volatile {
+		t.Fatalf("post-update Get = (%+v, %v), want gen=%d ver>%d volatile=false", e1, ok, gen, e0.Version)
+	}
+	if e1.Pix[0] != 0 || e1.Pix[2] != 255 || e1.Pix[3] != 255 {
+		t.Fatalf("updated pixel = %v, want blue [0 0 255 255]", e1.Pix[:4])
+	}
+	// Earlier snapshot e0.Pix must remain immutable (still red).
+	if e0.Pix[0] != 255 || e0.Pix[2] != 0 {
+		t.Fatalf("earlier snapshot mutated in place: %v", e0.Pix[:4])
+	}
+	if c.WriteEpoch() <= we0 || c.EvictEpoch() != ee0 || c.UsedBytes() != used0 {
+		t.Fatalf("epochs/bytes mismatch: we=%d->%d ee=%d->%d used=%d->%d",
+			we0, c.WriteEpoch(), ee0, c.EvictEpoch(), used0, c.UsedBytes())
+	}
+
+	// Error cases: invalid handle, wrong size, wrong format, short buffer.
+	if err := c.UpdateHandle(ImageHandle{}, 4, 4, 16, FormatRGBA8Premul, blue); !errors.Is(err, ErrImageInvalidHandle) {
+		t.Fatalf("zero handle err = %v, want ErrImageInvalidHandle", err)
+	}
+	if err := c.UpdateHandle(MakeImageHandle(id, gen+1), 4, 4, 16, FormatRGBA8Premul, blue); !errors.Is(err, ErrImageInvalidHandle) {
+		t.Fatalf("stale handle err = %v, want ErrImageInvalidHandle", err)
+	}
+	if err := c.UpdateHandle(h, 2, 4, 8, FormatRGBA8Premul, blue[:32]); !errors.Is(err, ErrImageDimensionsMismatch) {
+		t.Fatalf("size mismatch err = %v, want ErrImageDimensionsMismatch", err)
+	}
+	if err := c.UpdateHandle(h, 4, 4, 16, FormatBGRA8Premul, blue); !errors.Is(err, ErrImageFormatMismatch) {
+		t.Fatalf("format mismatch err = %v, want ErrImageFormatMismatch", err)
+	}
+	if err := c.UpdateHandle(h, 4, 4, 16, FormatRGBA8Premul, blue[:8]); !errors.Is(err, ErrImageInvalidInput) {
+		t.Fatalf("short buffer err = %v, want ErrImageInvalidInput", err)
+	}
+
+	// Concurrent UpdateHandle + Get race test.
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(seed byte) {
+			defer wg.Done()
+			buf := make([]byte, 4*4*4)
+			for i := range 50 {
+				v := seed + byte(i)
+				for p := 0; p < len(buf); p += 4 {
+					buf[p], buf[p+3] = v, 255
+				}
+				if err := c.UpdateHandle(h, 4, 4, 16, FormatRGBA8Premul, buf); err != nil {
+					t.Errorf("concurrent UpdateHandle failed: %v", err)
+					return
+				}
+				if got, ok := c.Get(id, 0); !ok || len(got.Pix) != 64 || got.Pix[3] != 255 {
+					t.Errorf("concurrent Get invalid: ok=%v len=%d", ok, len(got.Pix))
+					return
+				}
+			}
+		}(byte(g * 17))
+	}
+	wg.Wait()
+
+	// Original handle still deletes cleanly after updates.
+	if !c.RemoveHandle(h) {
+		t.Fatal("RemoveHandle(h) failed after in-place updates")
+	}
+	if err := c.UpdateHandle(h, 4, 4, 16, FormatRGBA8Premul, blue); !errors.Is(err, ErrImageInvalidHandle) {
+		t.Fatalf("post-delete UpdateHandle err = %v, want ErrImageInvalidHandle", err)
 	}
 }

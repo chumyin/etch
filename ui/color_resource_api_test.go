@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 	"image/color"
+	"sync"
 	"testing"
 
 	"ekesti.dev/etch/gfx/gpu"
@@ -116,6 +117,110 @@ func TestResourceErrorsAndUploadImagePremul(t *testing.T) {
 	ih2, err := v.UploadImageBytes(2, 2, make([]byte, 16), gpu.TexFormatBGRA8Premul)
 	if err != nil || !ih2.Valid() {
 		t.Fatalf("UploadImageBytes(BGRA8Premul): %v", err)
+	}
+}
+
+func TestUpdateImageAndUpdateImageBytesAPIAndRace(t *testing.T) {
+	t.Parallel()
+
+	var nilView *Root
+	if err := nilView.UpdateImage(gpu.ImageHandle{}, nil); err == nil {
+		t.Fatal("expected error from nil View.UpdateImage")
+	}
+	if err := nilView.UpdateImageBytes(gpu.ImageHandle{}, 1, 1, make([]byte, 4), gpu.TexFormatRGBA8Premul); err == nil {
+		t.Fatal("expected error from nil View.UpdateImageBytes")
+	}
+
+	surf := rt.NewSurface(nil, 100, 100, 1)
+	v := newView(surf, func(c *Ctx) {}, RootOpts{DisableTasks: true})
+	defer v.Detach()
+
+	red := []byte{255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255}
+	blue := []byte{0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255}
+	h, err := v.UploadImageBytes(2, 2, red, gpu.TexFormatRGBA8Premul)
+	if err != nil || !h.Valid() {
+		t.Fatalf("UploadImageBytes: %v", err)
+	}
+
+	// Error paths: invalid handle, wrong dimensions, wrong format, short buffer, nil image.
+	if err := v.UpdateImageBytes(gpu.ImageHandle{}, 2, 2, blue, gpu.TexFormatRGBA8Premul); err == nil {
+		t.Fatal("expected error for invalid handle UpdateImageBytes")
+	}
+	if err := v.UpdateImageBytes(h, 4, 2, make([]byte, 32), gpu.TexFormatRGBA8Premul); err == nil {
+		t.Fatal("expected error for mismatched dimensions UpdateImageBytes")
+	}
+	if err := v.UpdateImageBytes(h, 2, 2, blue, gpu.TexFormatBGRA8Premul); err == nil {
+		t.Fatal("expected error for mismatched format UpdateImageBytes")
+	}
+	if err := v.UpdateImageBytes(h, 2, 2, blue, gpu.TexFormatNV12); err == nil {
+		t.Fatal("expected error for unsupported format UpdateImageBytes")
+	}
+	if err := v.UpdateImageBytes(h, 2, 2, blue[:8], gpu.TexFormatRGBA8Premul); err == nil {
+		t.Fatal("expected error for wrong buffer length UpdateImageBytes")
+	}
+	if err := v.UpdateImage(h, nil); err == nil {
+		t.Fatal("expected error for nil UpdateImage")
+	}
+	if err := v.UpdateImage(h, image.NewRGBA(image.Rect(0, 0, 1, 1))); err == nil {
+		t.Fatal("expected error for mismatched size UpdateImage")
+	}
+
+	// UpdateImageBytes in place preserves handle identity and updates bytes.
+	if err := v.UpdateImageBytes(h, 2, 2, blue, gpu.TexFormatRGBA8Premul); err != nil {
+		t.Fatalf("UpdateImageBytes: %v", err)
+	}
+	imgID := igpu.ImageID(h)
+	ent, ok := v.surf.ResolvedResources().Images.Get(imgID, 0)
+	if !ok || ent.Pix[0] != 0 || ent.Pix[2] != 255 || ent.Pix[3] != 255 {
+		t.Fatalf("post-UpdateImageBytes entry = (%+v, %v), want blue", ent, ok)
+	}
+
+	// UpdateImage converts NRGBA to premultiplied RGBA8 in place.
+	nrgba := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		for x := range 2 {
+			nrgba.SetNRGBA(x, y, color.NRGBA{R: 200, G: 100, B: 50, A: 128})
+		}
+	}
+	if err := v.UpdateImage(h, nrgba); err != nil {
+		t.Fatalf("UpdateImage(NRGBA): %v", err)
+	}
+	ent2, ok := v.surf.ResolvedResources().Images.Get(imgID, 0)
+	if !ok || ent2.Version <= ent.Version || ent2.Generation != ent.Generation ||
+		ent2.Pix[3] != 128 || ent2.Pix[0] < 98 || ent2.Pix[0] > 102 {
+		t.Fatalf("UpdateImage(NRGBA) entry = (%+v, %v), want premul ~[100 50 25 128]", ent2, ok)
+	}
+
+	// Concurrent goroutine-safe updates under -race.
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(seed byte) {
+			defer wg.Done()
+			buf := make([]byte, 16)
+			for i := range 40 {
+				c := seed + byte(i)
+				for p := 0; p < len(buf); p += 4 {
+					buf[p], buf[p+1], buf[p+2], buf[p+3] = c, c, c, 255
+				}
+				if err := v.UpdateImageBytes(h, 2, 2, buf, gpu.TexFormatRGBA8Premul); err != nil {
+					t.Errorf("concurrent UpdateImageBytes: %v", err)
+					return
+				}
+			}
+		}(byte(g * 29))
+	}
+	wg.Wait()
+
+	// Original handle still deletes cleanly, and subsequent updates fail.
+	if !v.DeleteImage(h) {
+		t.Fatal("DeleteImage(h) failed after in-place updates")
+	}
+	if err := v.UpdateImageBytes(h, 2, 2, blue, gpu.TexFormatRGBA8Premul); err == nil {
+		t.Fatal("expected error updating deleted image handle")
+	}
+	if err := v.UpdateImage(h, nrgba); err == nil {
+		t.Fatal("expected error calling UpdateImage on deleted image handle")
 	}
 }
 

@@ -1559,6 +1559,82 @@ func TestVulkanMinimizedSwapchainExtentAndYCbCrOverflow(t *testing.T) {
 	}
 }
 
+func TestVulkanImageUpdateInPlaceLive(t *testing.T) {
+	r, err := NewOffscreenRenderer(32, 32, 1)
+	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	red := make([]byte, 4*4*4)
+	blue := make([]byte, 4*4*4)
+	for i := 0; i < len(red); i += 4 {
+		red[i+0], red[i+3] = 255, 255
+		blue[i+2], blue[i+3] = 255, 255
+	}
+	h, ok := imgs.AllocHandle(4, 4, 16, gpu.FormatRGBA8Premul, red)
+	if !ok {
+		t.Fatal("AllocHandle failed")
+	}
+	imgID := gpu.ImageID(h)
+
+	sc := testScene(32, 32, 1)
+	sc.SceneFlags |= scene.SceneFlagHasImages
+	sc.Items = []scene.Item{
+		{
+			Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(imgID), 0),
+			XFFlags: scene.PackXFFlags(0, 0),
+			ClipIdx: -1,
+			Geom:    [4]float32{0, 0, 32, 32},
+			Param:   [4]float32{0, 0, 1, 1},
+			Color0:  [4]float32{1, 1, 1, 1},
+		},
+	}
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: 32, H: 32}}}
+	addTestBounds(sc)
+	plan := compileTestPlan(r, sc, scene.CullCPU, true)
+	res := gpu.Resources{Images: imgs}
+
+	if _, err := r.Render(sc, plan, res); err != nil {
+		t.Fatalf("Vulkan Render frame 1 failed: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Vulkan Present frame 1 failed: %v", err)
+	}
+	gt1 := r.store.images[imgID]
+	if gt1.img == 0 || gt1.view == 0 {
+		t.Fatal("expected cached Vulkan image after frame 1")
+	}
+	var pix []byte
+	_, _, rgba1 := gpu.ReadbackPixels(r, 32, 32, &pix)
+	off := (16*32 + 16) * 4
+	if rgba1[off+0] < 240 || rgba1[off+2] > 15 || rgba1[off+3] < 240 {
+		t.Fatalf("frame 1 center pixel = %v, want red", rgba1[off:off+4])
+	}
+
+	if err := imgs.UpdateHandle(h, 4, 4, 16, gpu.FormatRGBA8Premul, blue); err != nil {
+		t.Fatalf("UpdateHandle(blue) failed: %v", err)
+	}
+	if _, err := r.Render(sc, plan, res); err != nil {
+		t.Fatalf("Vulkan Render frame 2 failed: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Vulkan Present frame 2 failed: %v", err)
+	}
+	gt2 := r.store.images[imgID]
+	if gt2.img != gt1.img || gt2.view != gt1.view {
+		t.Fatalf("Vulkan image reallocated on in-place update: (%v,%v) -> (%v,%v)", gt1.img, gt1.view, gt2.img, gt2.view)
+	}
+	_, _, rgba2 := gpu.ReadbackPixels(r, 32, 32, &pix)
+	if rgba2[off+0] > 15 || rgba2[off+2] < 240 || rgba2[off+3] < 240 {
+		t.Fatalf("frame 2 center pixel = %v, want blue", rgba2[off:off+4])
+	}
+}
+
 func BenchmarkVulkanCPUEncode(b *testing.B) {
 	r, err := NewOffscreenRenderer(1280, 720, 1)
 	if err != nil {

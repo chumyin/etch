@@ -13,13 +13,13 @@ import (
 
 type (
 	vkTex struct {
-		img, view, mem, gen, lastUsed, byteSize uint64
-		poolAlloc                               vkImagePoolAlloc
-		w, h, bpp                               int
-		validW, validH                          int
-		frameSeq                                uint64
-		fmt, layout, usage                      uint32
-		dirtyTransfer, unowned                  bool
+		img, view, mem, gen, ver, lastUsed, byteSize uint64
+		poolAlloc                                    vkImagePoolAlloc
+		w, h, bpp                                    int
+		validW, validH                               int
+		frameSeq                                     uint64
+		fmt, layout, usage                           uint32
+		dirtyTransfer, unowned                       bool
 	}
 	gpuExtTex struct {
 		kind              gpu.ExternalHandleKind
@@ -380,12 +380,17 @@ func (s *vkUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFr
 	}
 	vkFmt := [3]uint32{vkFormatR8G8B8A8Unorm, vkFormatB8G8R8A8Unorm, vkFormatR8Unorm}[min(int(entry.Format), 2)]
 	if gt, ok := s.images[imageID]; ok && gt.img != 0 && gt.w == entry.Width && gt.h == entry.Height && gt.fmt == vkFmt && gt.gen == entry.Generation {
+		if gt.ver != entry.Version {
+			if s.uploadRegion(&gt, 0, 0, entry.Width, entry.Height, entry.Stride, rb, entry.Pix, false) {
+				gt.ver = entry.Version
+			}
+		}
 		gt.lastUsed = curFrame
 		s.images[imageID] = gt
 		return gt
 	}
 	if t, ok := s.uploadNewTex2D(vkFmt, entry.Width, entry.Height, entry.Pix, entry.Stride, rb); ok {
-		t.gen, t.lastUsed = entry.Generation, curFrame
+		t.gen, t.ver, t.lastUsed = entry.Generation, entry.Version, curFrame
 		s.retireTex(s.images[imageID])
 		s.images[imageID] = t
 		return t

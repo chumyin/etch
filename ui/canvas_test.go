@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image"
+	"image/color"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -574,5 +576,108 @@ func TestCanvasNewAPIsAndViewResources(t *testing.T) {
 	}
 	if !v.DeleteMaterial(mat) {
 		t.Fatal("View.DeleteMaterial(mat) failed")
+	}
+}
+
+func TestUpdateImageInPlaceLiveSurfaceRepaint(t *testing.T) {
+	sr := software.NewRenderer(32, 32, 1)
+	defer sr.Destroy()
+
+	var imgH gpu.ImageHandle
+	var builds atomic.Int32
+	v := newHeadlessView(sr, 32, 32, 1, func(c *Ctx) {
+		builds.Add(1)
+		if !imgH.Valid() {
+			red := make([]byte, 4*4*4)
+			for i := 0; i < len(red); i += 4 {
+				red[i+0], red[i+3] = 255, 255
+			}
+			var err error
+			imgH, err = c.Resources().UploadImageBytes(4, 4, red, gpu.TexFormatRGBA8Premul)
+			if err != nil {
+				t.Fatalf("UploadImageBytes: %v", err)
+			}
+		}
+		Image(c, imgH, ImageOpts{Width: 32, Height: 32, Fit: ImageFitFill})
+	}, RootOpts{DisableTasks: true})
+	defer v.Detach()
+
+	var wakes atomic.Int32
+	v.surf.SetWakeFunc(func() { wakes.Add(1) })
+
+	// Frame 1: red pixels rendered.
+	rendered, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
+	if err != nil || !rendered {
+		t.Fatalf("frame 1 stepFrame = (%v, %v), want (true, nil)", rendered, err)
+	}
+	var pix []byte
+	_, _, rgba := gpu.ReadbackPixels(sr, 32, 32, &pix)
+	off := (16*32 + 16) * 4
+	if rgba[off+0] < 240 || rgba[off+1] > 15 || rgba[off+2] > 15 || rgba[off+3] < 240 {
+		t.Fatalf("frame 1 pixel = %v, want red", rgba[off:off+4])
+	}
+
+	// Steady idle frame skips rendering (0 Hz).
+	rendered, err = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
+	if err != nil || rendered {
+		t.Fatalf("idle stepFrame = (%v, %v), want (false, nil)", rendered, err)
+	}
+
+	// In-place UpdateImageBytes -> wakes surface and repaints blue with ZERO L2 rebuild!
+	wakesBefore := wakes.Load()
+	buildsBefore := builds.Load()
+	blue := make([]byte, 4*4*4)
+	for i := 0; i < len(blue); i += 4 {
+		blue[i+2], blue[i+3] = 255, 255
+	}
+	if err := v.UpdateImageBytes(imgH, 4, 4, blue, gpu.TexFormatRGBA8Premul); err != nil {
+		t.Fatalf("UpdateImageBytes(blue): %v", err)
+	}
+	if wakes.Load() <= wakesBefore {
+		t.Fatal("UpdateImageBytes did not wake owning surface")
+	}
+	rendered, err = v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
+	if err != nil || !rendered {
+		t.Fatalf("post-UpdateImageBytes stepFrame = (%v, %v), want (true, nil)", rendered, err)
+	}
+	if builds.Load() != buildsBefore {
+		t.Fatalf("UpdateImageBytes triggered unexpected L2 rebuild: builds %d -> %d", buildsBefore, builds.Load())
+	}
+	_, _, rgba = gpu.ReadbackPixels(sr, 32, 32, &pix)
+	if rgba[off+0] > 15 || rgba[off+1] > 15 || rgba[off+2] < 240 || rgba[off+3] < 240 {
+		t.Fatalf("post-UpdateImageBytes pixel = %v, want blue", rgba[off:off+4])
+	}
+
+	// In-place UpdateImage -> repaints green without L2 rebuild!
+	greenImg := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for y := range 4 {
+		for x := range 4 {
+			greenImg.SetRGBA(x, y, color.RGBA{G: 255, A: 255})
+		}
+	}
+	if err := v.UpdateImage(imgH, greenImg); err != nil {
+		t.Fatalf("UpdateImage(green): %v", err)
+	}
+	rendered, err = v.stepFrame(16*time.Millisecond, 64*time.Millisecond)
+	if err != nil || !rendered {
+		t.Fatalf("post-UpdateImage stepFrame = (%v, %v), want (true, nil)", rendered, err)
+	}
+	if builds.Load() != buildsBefore {
+		t.Fatalf("UpdateImage triggered unexpected L2 rebuild: builds %d -> %d", buildsBefore, builds.Load())
+	}
+	_, _, rgba = gpu.ReadbackPixels(sr, 32, 32, &pix)
+	if rgba[off+0] > 15 || rgba[off+1] < 240 || rgba[off+2] > 15 || rgba[off+3] < 240 {
+		t.Fatalf("post-UpdateImage pixel = %v, want green", rgba[off:off+4])
+	}
+
+	// Returns cleanly to 0 Hz idle after repaint.
+	rendered, err = v.stepFrame(16*time.Millisecond, 80*time.Millisecond)
+	if err != nil || rendered {
+		t.Fatalf("post-update idle stepFrame = (%v, %v), want (false, nil)", rendered, err)
+	}
+
+	// Delete after updates succeeds cleanly.
+	if !v.DeleteImage(imgH) {
+		t.Fatal("DeleteImage failed after live updates")
 	}
 }

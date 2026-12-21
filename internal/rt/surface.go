@@ -78,7 +78,7 @@ type Surface struct {
 	wakePosted, wakeDiscrete, frameNowPosted            atomic.Bool
 	wakeSeq, renderedWakeSeq                            atomic.Uint64
 	inStepFrame, residencyPosted, internalDragActive    atomic.Bool
-	accessActive, hasConn, motionActive                 atomic.Bool
+	accessActive, hasConn, motionActive, resourceDirty  atomic.Bool
 	width, height, scale                                float32
 	env                                                 input.Env
 	res                                                 gpu.Resources
@@ -147,7 +147,7 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		discrete := s.wakeDiscrete.Swap(false)
 		// If a synchronous frame (e.g. WM_SIZE -> drawNow() or AppKit updateLayer)
 		// already rendered after this wake was queued, skip the redundant RequestFrame.
-		if s.wakeSeq.Load() == s.renderedWakeSeq.Load() && !s.dirtyRender && !s.forceRender && !s.bank.HasPendingChanges() {
+		if s.wakeSeq.Load() == s.renderedWakeSeq.Load() && !s.dirtyRender && !s.forceRender && !s.resourceDirty.Load() && !s.bank.HasPendingChanges() {
 			return
 		}
 		if c := s.connPtr.Load(); c != nil && c.Surface != nil {
@@ -258,6 +258,17 @@ func (s *Surface) DIPViewport() geom.RectF {
 	return geom.RectF{W: float64(s.width), H: float64(s.height)}
 }
 func (s *Surface) RequestWake() { s.wake() }
+
+// InvalidateResources marks the surface for a full redraw when a retained GPU
+// resource (such as an in-place updated image) changes without an L2 scene
+// rebuild. Safe to call concurrently from any goroutine.
+func (s *Surface) InvalidateResources() {
+	if s == nil {
+		return
+	}
+	s.resourceDirty.Store(true)
+	s.wake()
+}
 func (s *Surface) SetWakeFunc(fn func()) {
 	if fn == nil {
 		s.wakeFn.Store(nil)
@@ -956,7 +967,7 @@ func (s *Surface) requestFrame(urgency input.FrameUrgency, triggerWakeFn bool) {
 	}
 }
 func (s *Surface) ReadyForPacedFrame() bool {
-	if s == nil || s.renderer == nil || !s.hasConn.Load() || (!s.dirtyRender && !s.forceRender && !s.motionActive.Load() && !s.bank.HasPendingChanges()) {
+	if s == nil || s.renderer == nil || !s.hasConn.Load() || (!s.dirtyRender && !s.forceRender && !s.resourceDirty.Load() && !s.motionActive.Load() && !s.bank.HasPendingChanges()) {
 		return true
 	}
 	if fw, ok := s.renderer.(gpu.FrameWaiter); ok {
@@ -1063,6 +1074,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if hadCommits || xfMutated {
 		s.accessBoundsDirty = true
 	}
+	if s.resourceDirty.Swap(false) {
+		s.dirty.MarkFull()
+		s.dirtyRender = true
+	}
 	if !s.dirtyRender && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.dirtyAccum = false
 		s.IdleSkips++
@@ -1091,13 +1106,14 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	wakeSeqAtRender := s.wakeSeq.Load()
 	s.dirtyRender, s.forceRender = false, false
 	scheduleFollowUp := func(retry bool) {
-		if animating || l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry {
+		resDirty := s.resourceDirty.Load()
+		if animating || l2FollowUp || s.dirtyRender || resDirty || s.bank.HasPendingChanges() || retry {
 			s.stopSparseWakeTimer()
 			u := s.requestUrgency()
 			if animating || l2FollowUp {
 				u = input.FramePaced
 			}
-			s.requestFrame(u, l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry || s.bank.HasImmediateMotion())
+			s.requestFrame(u, l2FollowUp || s.dirtyRender || resDirty || s.bank.HasPendingChanges() || retry || s.bank.HasImmediateMotion())
 		} else if sparseWake {
 			s.armSparseWakeTimer(nextWake)
 		} else {
