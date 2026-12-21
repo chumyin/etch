@@ -500,11 +500,11 @@ func TestSameFrameInstantSetChannelPreservedAcrossRelayoutPass(t *testing.T) {
 			}
 		})
 		if p == 0 {
-			ui.AnimateValue(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20, Instant: true})
+			ui.Spring(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20, Instant: true}).Observe(c)
 		} else if hold {
-			ui.AnimateValue(c, 0, ui.SpringSpec{Instant: true})
+			ui.Spring(c, 0, ui.SpringSpec{Instant: true}).Observe(c)
 		} else {
-			v := ui.AnimateValue(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20})
+			v := ui.Spring(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20}).Observe(c)
 			samples = append(samples, v)
 		}
 		_ = box

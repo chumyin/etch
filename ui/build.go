@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"slices"
+	"time"
 
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
@@ -22,6 +24,17 @@ func (v *Root) buildDirty() {
 
 	// Drain L2 scope dirty notifications pushed from background State[T].Set() calls.
 	v.drainAsyncDirtyScopes()
+
+	hadInputOrResize := v.hadInputSinceBuild || v.viewportResized
+	if !hadInputOrResize && v.surf != nil && v.builtOnce.Load() &&
+		(v.surf.DIPViewport() != v.lastResizeVP || v.surf.Scale() != v.lastResizeScale) {
+		hadInputOrResize = true
+	}
+	v.curBuildHadInputOrResize = hadInputOrResize
+	defer func() {
+		v.hadInputSinceBuild = false
+		v.curBuildHadInputOrResize = false
+	}()
 
 	if !v.builtOnce.Load() || v.rootNode == 0 || int(v.rootNode) >= v.nodeLen() || !v.hdr(v.rootNode).isAlive() {
 		v.ctx.scratchGen = nextScratchGen.Add(1)
@@ -123,6 +136,15 @@ func (v *Root) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	prevFocusSubs := len(ss.focusSubs)
 	prevUses := len(ss.uses)
 	prevMots := len(ss.motions)
+	prevHadDriven := ss.hasDrivenChans
+	wasDrivenWake := ss.drivenWake
+	drivenCallsite := ss.drivenCallsite
+	ss.hasDrivenChans = false
+	ss.drivenWake = false
+	ss.drivenCallsite = ""
+	if prevHadDriven {
+		v.beginScopeDrivenChans(scID)
+	}
 	for i := range ss.unsubs {
 		ss.unsubs[i].used = false
 	}
@@ -149,6 +171,13 @@ func (v *Root) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 		v.nonScopeLayoutDirty = true
 	}
 
+	var buildStart time.Time
+	var rebuiltStart int
+	if v.dev != nil {
+		buildStart = time.Now()
+		rebuiltStart = len(v.rebuiltScopes)
+	}
+
 	v.pushParent(c, ss.node)
 	if v.dev != nil {
 		ctl.EnterDevParamBuild()
@@ -158,6 +187,11 @@ func (v *Root) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 		ss.callBuilder(c)
 	}
 	v.popParent(c)
+
+	var buildDur time.Duration
+	if v.dev != nil {
+		buildDur = time.Since(buildStart)
+	}
 
 	v.inScopeBuild = prevInScope
 	c.curScope = prevScope
@@ -252,14 +286,43 @@ func (v *Root) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 		ss.motions = out
 	}
 
+	if prevHadDriven {
+		v.sweepScopeDrivenChans(scID)
+	}
+
 	v.syncScopeWakeTimer(scID)
 
 	if v.dev != nil {
 		if !v.dev.ctlAttached.Load() && ctl.Active() != nil {
 			v.attachDevControl()
 		}
-		v.devRecordScopeRebuild(scID)
+		nodeCount := v.countRebuiltScopeNodes(ss.node, scID, v.rebuiltScopes[rebuiltStart:])
+		v.devRecordScopeRebuild(scID, nodeCount, buildDur, v.curBuildHadInputOrResize)
+		if wasDrivenWake {
+			v.devRecordDrivenRebuild(scID, nodeCount, buildDur, drivenCallsite)
+		}
 	}
+}
+
+func (v *Root) countRebuiltScopeNodes(parent NodeID, scID scopeID, rebuiltChildren []scopeID) int {
+	if parent == 0 || int(parent) >= v.nodeLen() {
+		return 0
+	}
+	count := 0
+	for ch := v.hdr(parent).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		h := v.hdr(ch)
+		if !h.isAlive() {
+			continue
+		}
+		count++
+		if h.OwnedScope != 0 && h.OwnedScope != scID && !slices.Contains(rebuiltChildren, h.OwnedScope) {
+			continue
+		}
+		if h.FirstChild != 0 {
+			count += v.countRebuiltScopeNodes(ch, scID, rebuiltChildren)
+		}
+	}
+	return count
 }
 
 func (v *Root) scopeDepth(sc scopeID) int {

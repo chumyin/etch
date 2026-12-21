@@ -60,6 +60,7 @@ func (m *presenceMem) Dispose() {
 	}
 	if m.ch.Valid() {
 		m.v.clearSettleScope(m.ch)
+		m.v.unregisterDrivenChan(m.ch)
 		if m.v.surf != nil {
 			m.v.surf.ReleaseChannel(m.ch)
 		}
@@ -201,6 +202,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 		releaseCh := func() {
 			if mem.ch.Valid() {
 				v.clearSettleScope(mem.ch)
+				v.unregisterDrivenChan(mem.ch)
 				v.surf.ReleaseChannel(mem.ch)
 				mem.ch = 0
 				mem.curVal = 0
@@ -288,6 +290,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 		prog := Channel{
 			val:    mem.curVal,
 			handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: mem.ch, val: mem.curVal}),
+			ch:     mem.ch,
 		}
 		entering := visible && !enterInstant && mem.curVal < 1
 		if mem.exiting {

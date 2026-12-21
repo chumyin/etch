@@ -199,183 +199,185 @@ func inWindowAppViewport(snap overlayRenderSnap) geom.RectF {
 }
 
 func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap) {
-	edge := strings.ToLower(strings.TrimSpace(snap.inWindowEdge))
-	if edge == "" {
-		edge = "bottom"
-	}
-	spring := motion.SpringSpec{
-		Stiffness:    360,
-		Damping:      38,
-		Mass:         1,
-		RetargetMode: motion.RetargetPreserveVelocity,
-	}.ForDIP()
-
-	initState := ui.UseState(c, false)
-	initialized := initState.Peek()
-	if !initialized {
-		initState.Set(true)
-	}
-	sash := ui.Use[inWindowSashState](c)
-	isDragging := sash.dragging.Get(c)
-	isHovered := sash.hovered.Get(c)
-	sp := spring
-	sp.Instant = !initialized || isDragging
-
-	var dx, dy, dw, dh float32
-	switch edge {
-	case "right":
-		reqW := float32(snap.inWindowW)
-		if reqW <= 0 {
-			reqW = 420
+	ui.Scope(c, func(c *ui.Ctx) {
+		edge := strings.ToLower(strings.TrimSpace(snap.inWindowEdge))
+		if edge == "" {
+			edge = "bottom"
 		}
-		targetW := clampInWindowExtent(reqW, snap.vpW)
-		dw = ui.AnimateValue(c, targetW, sp)
-		dh = snap.vpH
-		dx = max(snap.vpW-dw, 0)
-		dy = 0
-	case "left":
-		reqW := float32(snap.inWindowW)
-		if reqW <= 0 {
-			reqW = 420
-		}
-		targetW := clampInWindowExtent(reqW, snap.vpW)
-		dw = ui.AnimateValue(c, targetW, sp)
-		dh = snap.vpH
-		dx = 0
-		dy = 0
-	case "top":
-		reqH := float32(snap.inWindowH)
-		if reqH <= 0 {
-			reqH = 280
-		}
-		targetH := clampInWindowExtent(reqH, snap.vpH)
-		dw = snap.vpW
-		dh = ui.AnimateValue(c, targetH, sp)
-		dx = 0
-		dy = 0
-	default:
-		reqH := float32(snap.inWindowH)
-		if reqH <= 0 {
-			reqH = 280
-		}
-		targetH := clampInWindowExtent(reqH, snap.vpH)
-		dw = snap.vpW
-		dh = ui.AnimateValue(c, targetH, sp)
-		dx = 0
-		dy = max(snap.vpH-dh, 0)
-	}
+		spring := motion.SpringSpec{
+			Stiffness:    360,
+			Damping:      38,
+			Mass:         1,
+			RetargetMode: motion.RetargetPreserveVelocity,
+		}.ForDIP()
 
-	const sashSize float32 = 4
-	var sx, sy, sw, sh float32
-	sashCursor := input.CursorResizeNS
-	curExt := dh
-	vpExt := snap.vpH
-	switch edge {
-	case "right":
-		sx, sy, sw, sh = 0, 0, sashSize, dh
-		sashCursor = input.CursorResizeEW
-		curExt = dw
-		vpExt = snap.vpW
-	case "left":
-		sx, sy, sw, sh = max(dw-sashSize, 0), 0, sashSize, dh
-		sashCursor = input.CursorResizeEW
-		curExt = dw
-		vpExt = snap.vpW
-	case "top":
-		sx, sy, sw, sh = 0, max(dh-sashSize, 0), dw, sashSize
-	default:
-		sx, sy, sw, sh = 0, 0, dw, sashSize
-	}
+		initState := ui.UseState(c, false)
+		initialized := initState.Peek()
+		if !initialized {
+			initState.Set(true)
+		}
+		sash := ui.Use[inWindowSashState](c)
+		isDragging := sash.dragging.Get(c)
+		isHovered := sash.hovered.Get(c)
+		sp := spring
+		sp.Instant = !initialized || isDragging
 
-	sashBg := devtools.ColHairline
-	if isDragging {
-		sashBg = devtools.ColIce
-	} else if isHovered {
-		sashBg = devtools.ColBorderHi
-	}
-
-	ui.Col(c).
-		Absolute().
-		Pos(dx, dy).
-		Size(ui.Px(dw), ui.Px(dh)).
-		Bg(devtools.ColPlate).
-		Border(ui.Stroke(1, devtools.ColBorder)).
-		Shadow(ui.Shadow{Blur: 18, OffsetY: -4, Color: ui.RGBA(0, 0, 0, 0.36)}).
-		Clip(ui.ClipRect).
-		Opaque().
-		OnClick(func(ev *ui.InputEvent) {
-			if ev != nil {
-				ev.StopPropagation()
+		var dx, dy, dw, dh float32
+		switch edge {
+		case "right":
+			reqW := float32(snap.inWindowW)
+			if reqW <= 0 {
+				reqW = 420
 			}
-		}).
-		Access(ui.Access{
-			Role:   input.RoleGroup,
-			Label:  "Etch DevTools Drawer",
-			TestID: "dev-inwindow-drawer",
-		}).
-		Body(func() {
-			devtools.RenderView(c, st)
+			targetW := clampInWindowExtent(reqW, snap.vpW)
+			dw = ui.Spring(c, targetW, sp).Observe(c)
+			dh = snap.vpH
+			dx = max(snap.vpW-dw, 0)
+			dy = 0
+		case "left":
+			reqW := float32(snap.inWindowW)
+			if reqW <= 0 {
+				reqW = 420
+			}
+			targetW := clampInWindowExtent(reqW, snap.vpW)
+			dw = ui.Spring(c, targetW, sp).Observe(c)
+			dh = snap.vpH
+			dx = 0
+			dy = 0
+		case "top":
+			reqH := float32(snap.inWindowH)
+			if reqH <= 0 {
+				reqH = 280
+			}
+			targetH := clampInWindowExtent(reqH, snap.vpH)
+			dw = snap.vpW
+			dh = ui.Spring(c, targetH, sp).Observe(c)
+			dx = 0
+			dy = 0
+		default:
+			reqH := float32(snap.inWindowH)
+			if reqH <= 0 {
+				reqH = 280
+			}
+			targetH := clampInWindowExtent(reqH, snap.vpH)
+			dw = snap.vpW
+			dh = ui.Spring(c, targetH, sp).Observe(c)
+			dx = 0
+			dy = max(snap.vpH-dh, 0)
+		}
 
-			ui.Box(c).
-				Absolute().
-				Pos(sx, sy).
-				Size(ui.Px(sw), ui.Px(sh)).
-				Clip(ui.ClipRect).
-				ZOrder(10).
-				Bg(sashBg).
-				OnPan(ui.PanOpts{
-					Slop:       -1,
-					Cursor:     sashCursor,
-					DragCursor: sashCursor,
-					OnHover:    func(entered bool) { sash.hovered.Set(entered) },
-					OnPan: func(ev *ui.PanEvent) {
-						if ev == nil {
-							return
-						}
-						switch ev.Phase {
-						case ui.PanStart:
-							sash.dragging.Set(true)
-							sash.startExt = curExt
-						case ui.PanMove:
-							var next float32
-							switch edge {
-							case "right":
-								next = sash.startExt - ev.DX
-							case "left":
-								next = sash.startExt + ev.DX
-							case "top":
-								next = sash.startExt + ev.DY
-							default:
-								next = sash.startExt - ev.DY
+		const sashSize float32 = 4
+		var sx, sy, sw, sh float32
+		sashCursor := input.CursorResizeNS
+		curExt := dh
+		vpExt := snap.vpH
+		switch edge {
+		case "right":
+			sx, sy, sw, sh = 0, 0, sashSize, dh
+			sashCursor = input.CursorResizeEW
+			curExt = dw
+			vpExt = snap.vpW
+		case "left":
+			sx, sy, sw, sh = max(dw-sashSize, 0), 0, sashSize, dh
+			sashCursor = input.CursorResizeEW
+			curExt = dw
+			vpExt = snap.vpW
+		case "top":
+			sx, sy, sw, sh = 0, max(dh-sashSize, 0), dw, sashSize
+		default:
+			sx, sy, sw, sh = 0, 0, dw, sashSize
+		}
+
+		sashBg := devtools.ColHairline
+		if isDragging {
+			sashBg = devtools.ColIce
+		} else if isHovered {
+			sashBg = devtools.ColBorderHi
+		}
+
+		ui.Col(c).
+			Absolute().
+			Pos(dx, dy).
+			Size(ui.Px(dw), ui.Px(dh)).
+			Bg(devtools.ColPlate).
+			Border(ui.Stroke(1, devtools.ColBorder)).
+			Shadow(ui.Shadow{Blur: 18, OffsetY: -4, Color: ui.RGBA(0, 0, 0, 0.36)}).
+			Clip(ui.ClipRect).
+			Opaque().
+			OnClick(func(ev *ui.InputEvent) {
+				if ev != nil {
+					ev.StopPropagation()
+				}
+			}).
+			Access(ui.Access{
+				Role:   input.RoleGroup,
+				Label:  "Etch DevTools Drawer",
+				TestID: "dev-inwindow-drawer",
+			}).
+			Body(func() {
+				ui.Memo(c, st, devtools.RenderView)
+
+				ui.Box(c).
+					Absolute().
+					Pos(sx, sy).
+					Size(ui.Px(sw), ui.Px(sh)).
+					Clip(ui.ClipRect).
+					ZOrder(10).
+					Bg(sashBg).
+					OnPan(ui.PanOpts{
+						Slop:       -1,
+						Cursor:     sashCursor,
+						DragCursor: sashCursor,
+						OnHover:    func(entered bool) { sash.hovered.Set(entered) },
+						OnPan: func(ev *ui.PanEvent) {
+							if ev == nil {
+								return
 							}
-							clamped := int(math.Round(float64(clampInWindowExtent(next, vpExt))))
-							cfg := st.Mount.Peek()
-							if edge == "left" || edge == "right" {
-								if cfg.Width == clamped {
-									return
+							switch ev.Phase {
+							case ui.PanStart:
+								sash.dragging.Set(true)
+								sash.startExt = curExt
+							case ui.PanMove:
+								var next float32
+								switch edge {
+								case "right":
+									next = sash.startExt - ev.DX
+								case "left":
+									next = sash.startExt + ev.DX
+								case "top":
+									next = sash.startExt + ev.DY
+								default:
+									next = sash.startExt - ev.DY
 								}
-								cfg.Width = clamped
-							} else {
-								if cfg.Height == clamped {
-									return
+								clamped := int(math.Round(float64(clampInWindowExtent(next, vpExt))))
+								cfg := st.Mount.Peek()
+								if edge == "left" || edge == "right" {
+									if cfg.Width == clamped {
+										return
+									}
+									cfg.Width = clamped
+								} else {
+									if cfg.Height == clamped {
+										return
+									}
+									cfg.Height = clamped
 								}
-								cfg.Height = clamped
+								st.Mount.Set(cfg)
+								if st.OnMountRequest != nil {
+									st.OnMountRequest(cfg)
+								}
+							case ui.PanEnd, ui.PanCancel:
+								sash.dragging.Set(false)
 							}
-							st.Mount.Set(cfg)
-							if st.OnMountRequest != nil {
-								st.OnMountRequest(cfg)
-							}
-						case ui.PanEnd, ui.PanCancel:
-							sash.dragging.Set(false)
-						}
-					},
-				}).
-				Access(ui.Access{
-					Role:   input.RoleSplitter,
-					Label:  "Resize DevTools drawer",
-					TestID: "dev-inwindow-sash",
-				})
-		})
+						},
+					}).
+					Access(ui.Access{
+						Role:   input.RoleSplitter,
+						Label:  "Resize DevTools drawer",
+						TestID: "dev-inwindow-sash",
+					})
+			})
+	})
 }
 
 func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {

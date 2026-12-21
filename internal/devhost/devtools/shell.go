@@ -392,7 +392,7 @@ func renderWorkbenchHeader(
 				st.mu.RLock()
 				caps = st.Capabilities
 				auditLayout = st.AuditLayout
-				warnCount := len(st.Warnings.Warnings)
+				warnCount := max(len(st.Warnings.Warnings), int(st.Warnings.Total))
 				ctlCount := len(st.CtlHistory)
 				env = st.Env
 				st.mu.RUnlock()
@@ -491,8 +491,28 @@ func renderWorkbenchHeader(
 								})
 							})
 
-						// Right cluster inside L3 nav.Toolbar: RTL | Mount cycle | Refresh | Close.
+						// Right cluster inside L3 nav.Toolbar: Warn badge | RTL | Mount cycle | Refresh | Close.
 						nav.Toolbar(c, func(tb *nav.ToolbarScope) {
+							if warnCount > 0 {
+								ui.Key(c, "warn-badge", func() {
+									warnLbl := fmt.Sprintf("Warn %d", warnCount)
+									if ultraCompact {
+										warnLbl = fmt.Sprintf("!%d", warnCount)
+									}
+									tb.Item(DevButton(c, warnLbl, BtnToggle, DevButtonOpts{
+										Icon:      icon.AlertTriangle,
+										HasIcon:   !ultraCompact,
+										Compact:   true,
+										Active:    true,
+										Accent:    ColAmber,
+										Fill:      ColAmberFill,
+										TestID:    "devtools-header-warn-badge",
+										AriaLabel: fmt.Sprintf("Open %d L2 warnings", warnCount),
+									}, func() {
+										st.JumpToWarnings("Header")
+									}))
+								})
+							}
 							if showRTL {
 								ui.Key(c, "rtl", func() {
 									tb.Item(DevButton(c, "RTL", BtnToggle, DevButtonOpts{

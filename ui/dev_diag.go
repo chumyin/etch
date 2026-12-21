@@ -5,10 +5,32 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"ekesti.dev/etch/internal/rt/probe"
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
+
+const (
+	rootScope                    scopeID = 1
+	drivenRootNodeThreshold              = 20
+	drivenChildNodeThreshold             = 32
+	drivenChildDurThreshold              = 500 * time.Microsecond
+	drivenStreakThreshold                = 3
+	drivenStreakGapMax                   = 250 * time.Millisecond
+	frequentRootRebuildNodeMin           = 32
+	frequentRootRebuildThreshold         = 10
+	frequentRootRebuildWindow            = 250 * time.Millisecond
+
+	l2AnimHeavyScopeSuggestion = "Use ui.Spring/Transition + Node.Bind() or Node.Animate for visuals; if Go-side layout/text/Draw is required, wrap only the dynamic leaf in a tiny ui.Scope."
+	frequentRootSuggestion     = "Isolate rapidly changing state inside a small ui.Scope, skip unchanged subtrees with ui.Memo, and drive visual animations with L1 channels (ui.Spring/Transition + Node.Bind() or Node.Animate)."
+)
+
+type devDrivenStreak struct {
+	streak    int
+	lastFrame uint64
+	lastTime  time.Duration
+}
 
 // DevWarning records a non-fatal runtime invariant warning captured in dev/uitest builds.
 type DevWarning struct {
@@ -78,6 +100,10 @@ func (dv DevRoot) ClearDiagnostics() {
 	dv.v.dev.mu.Lock()
 	dv.v.dev.warnings = dv.v.dev.warnings[:0]
 	clear(dv.v.dev.warnSeen)
+	clear(dv.v.dev.drivenStreaks)
+	dv.v.dev.rootRebuildHead = 0
+	dv.v.dev.rootRebuildCount = 0
+	dv.v.dev.lastRootFrameSeq = 0
 	dv.v.dev.mu.Unlock()
 }
 
@@ -123,8 +149,97 @@ func (v *Root) devCallsiteSafe(id NodeID) string {
 	return loc
 }
 
-func (v *Root) devRecordScopeRebuild(sc scopeID) {
-	if v.dev == nil {
+func (v *Root) devRecordDrivenRebuild(sc scopeID, nodeCount int, buildDur time.Duration, callsite string) {
+	if v == nil || v.dev == nil {
+		return
+	}
+	if !v.dev.enabled.Load() && !v.dev.ctlAttached.Load() {
+		return
+	}
+
+	// Tiny leaf scopes (<= 20 nodes, e.g. a 1-node rolling counter or custom Draw leaf)
+	// are explicitly supported and must never trigger a false positive.
+	if nodeCount <= drivenRootNodeThreshold {
+		v.dev.mu.Lock()
+		if v.dev.drivenStreaks != nil {
+			delete(v.dev.drivenStreaks, sc)
+		}
+		v.dev.mu.Unlock()
+		return
+	}
+
+	var nid NodeID
+	if int(sc) < len(v.scopes) && v.scopes[sc].alive {
+		nid = v.scopes[sc].node
+	}
+
+	if sc == rootScope {
+		if callsite == "" {
+			callsite = v.devCallsiteSafe(nid)
+		}
+		v.emitDevWarning(
+			"l2_anim_heavy_scope",
+			"warning",
+			fmt.Sprintf("l2_anim_heavy_scope:%d", sc),
+			fmt.Sprintf("observed channel rebuilt root scope#%d (%d nodes, %s) during animation", sc, nodeCount, buildDur.Round(time.Microsecond)),
+			l2AnimHeavyScopeSuggestion,
+			nid,
+			sc,
+			callsite,
+		)
+		return
+	}
+
+	heavy := nodeCount > drivenChildNodeThreshold || buildDur > drivenChildDurThreshold
+	if !heavy {
+		v.dev.mu.Lock()
+		if v.dev.drivenStreaks != nil {
+			delete(v.dev.drivenStreaks, sc)
+		}
+		v.dev.mu.Unlock()
+		return
+	}
+
+	frame := v.frameSeq
+	now := v.Now()
+	v.dev.mu.Lock()
+	if v.dev.drivenStreaks == nil {
+		v.dev.drivenStreaks = make(map[scopeID]devDrivenStreak, 8)
+	}
+	st := v.dev.drivenStreaks[sc]
+	switch {
+	case st.lastFrame != 0 && frame == st.lastFrame:
+		// Same build frame: avoid double counting relayout passes.
+	case st.streak > 0 && (frame == 0 || frame <= st.lastFrame+1) && (now <= st.lastTime || now-st.lastTime <= drivenStreakGapMax):
+		st.streak++
+	default:
+		st.streak = 1
+	}
+	st.lastFrame = frame
+	st.lastTime = now
+	v.dev.drivenStreaks[sc] = st
+	streak := st.streak
+	v.dev.mu.Unlock()
+
+	if streak >= drivenStreakThreshold {
+		if callsite == "" {
+			callsite = v.devCallsiteSafe(nid)
+		}
+		v.emitDevWarning(
+			"l2_anim_heavy_scope",
+			"warning",
+			fmt.Sprintf("l2_anim_heavy_scope:%d", sc),
+			fmt.Sprintf("observed channel rebuilt scope#%d (%d nodes, %s) for %d consecutive animated frames", sc, nodeCount, buildDur.Round(time.Microsecond), streak),
+			l2AnimHeavyScopeSuggestion,
+			nid,
+			sc,
+			callsite,
+		)
+	}
+}
+
+func (v *Root) devRecordScopeRebuild(sc scopeID, nodeCount int, buildDur time.Duration, hadInputOrResize bool) {
+	if v == nil || v.dev == nil {
 		return
 	}
 	v.dev.scopeRebuilds.Add(1)
@@ -134,15 +249,56 @@ func (v *Root) devRecordScopeRebuild(sc scopeID) {
 	if !devActive && !attrOn {
 		return
 	}
+	var emitFreqRoot bool
+	var freqSpan time.Duration
 	v.dev.mu.Lock()
 	if devActive {
 		if v.dev.scopeRebuildsMap == nil {
 			v.dev.scopeRebuildsMap = make(map[scopeID]uint64, 16)
 		}
 		v.dev.scopeRebuildsMap[sc]++
+
+		if sc == rootScope && nodeCount > frequentRootRebuildNodeMin && !hadInputOrResize {
+			frame := v.frameSeq
+			if frame == 0 || frame != v.dev.lastRootFrameSeq {
+				v.dev.lastRootFrameSeq = frame
+				now := v.Now()
+				if v.dev.rootRebuildCount > 0 {
+					prevIdx := (v.dev.rootRebuildHead + frequentRootRebuildThreshold - 1) % frequentRootRebuildThreshold
+					if now < v.dev.rootRebuildTimes[prevIdx] {
+						v.dev.rootRebuildHead = 0
+						v.dev.rootRebuildCount = 0
+					}
+				}
+				v.dev.rootRebuildTimes[v.dev.rootRebuildHead] = now
+				v.dev.rootRebuildHead = (v.dev.rootRebuildHead + 1) % frequentRootRebuildThreshold
+				if v.dev.rootRebuildCount < frequentRootRebuildThreshold {
+					v.dev.rootRebuildCount++
+				}
+				if v.dev.rootRebuildCount == frequentRootRebuildThreshold {
+					oldest := v.dev.rootRebuildTimes[v.dev.rootRebuildHead]
+					if span := now - oldest; span >= 0 && span <= frequentRootRebuildWindow {
+						emitFreqRoot = true
+						freqSpan = span
+					}
+				}
+			}
+		}
 	}
 	trig := v.dev.scopeTriggers[sc]
 	v.dev.mu.Unlock()
+	if emitFreqRoot {
+		v.emitDevWarning(
+			"frequent_root_rebuild",
+			"warning",
+			"frequent_root_rebuild:root",
+			fmt.Sprintf("root scope rebuilt %d times in %s (%d nodes, %s) without input or resize", frequentRootRebuildThreshold, freqSpan.Round(time.Millisecond), nodeCount, buildDur.Round(time.Microsecond)),
+			frequentRootSuggestion,
+			v.rootNode,
+			rootScope,
+			v.devCallsiteSafe(v.rootNode),
+		)
+	}
 	if devActive && int(sc) < len(v.scopes) && v.scopes[sc].alive {
 		nid := v.scopes[sc].node
 		lbl := fmt.Sprintf("scope#%d", sc)

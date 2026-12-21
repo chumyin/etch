@@ -322,7 +322,7 @@ func (v *Root) dragGhostFloat(c *Ctx, ch rt.ChannelID, val float32) Channel {
 	if c == nil || !ch.Valid() {
 		return Channel{val: val}
 	}
-	return Channel{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: val})}
+	return Channel{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: val}), ch: ch}
 }
 
 func (v *Root) renderDragPreviewPortal(c *Ctx) {

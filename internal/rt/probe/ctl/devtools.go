@@ -18,6 +18,7 @@ const (
 	CmdTasks        = "tasks"
 	CmdCallsites    = "callsites"
 	CmdWarnings     = "warnings"
+	CmdPerf         = "perf"
 	CmdFocus        = "focus"
 	CmdDiag         = "diag"
 	CmdProbe        = "probe"
@@ -105,6 +106,16 @@ type DevDiagnostic struct {
 type DevWarningsResult struct {
 	Warnings []DevDiagnostic `json:"warnings"`
 	Total    uint64          `json:"total"`
+}
+
+// PerfSummaryResult extends probe.Summary with active dev-warning counts and
+// top warning codes so `etch ctl perf` and `etch ctl summary` surface L2
+// performance faults immediately alongside frame/phase telemetry.
+type PerfSummaryResult struct {
+	probe.Summary
+	WarningsCount uint64   `json:"warnings_count"`
+	WarningCodes  []string `json:"warning_codes,omitempty"`
+	TopWarning    string   `json:"top_warning,omitempty"`
 }
 
 // AuditLayoutResult is returned by CmdAuditLayout.

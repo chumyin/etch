@@ -77,6 +77,8 @@ type ChannelBank struct {
 	animMutItems    []uint32
 	animMutParams   []uint32
 	animMutLayers   []uint32
+	directMutItems  []uint32
+	directMutParams []uint32
 	animLayerBase   map[uint64]animLayerBaseEntry
 
 	settledChannels []ChannelID
@@ -136,15 +138,61 @@ func (b *ChannelBank) ActiveInteractiveLeaseCount() int {
 }
 
 // IsActive reports whether id currently resolves to an actively animating channel slot.
+// For ChanExpr slots, IsActive propagates upstream activity across ArgA/ArgB/ArgT with a cycle guard.
 func (b *ChannelBank) IsActive(id ChannelID) bool {
 	if b == nil || !id.Valid() {
 		return false
 	}
 	b.mu.Lock()
-	s, _ := b.resolve(id)
-	active := s != nil && s.active
+	active := b.isChannelActiveLocked(id)
 	b.mu.Unlock()
 	return active
+}
+
+func (b *ChannelBank) isChannelActiveLocked(id ChannelID) bool {
+	if !id.Valid() {
+		return false
+	}
+	s, slot := b.resolve(id)
+	if s == nil {
+		return false
+	}
+	if s.kind != ChanExpr {
+		return s.active
+	}
+	var visited [64]uint32
+	nVisited := 0
+	return b.isExprActiveLocked(s, slot, &visited, &nVisited)
+}
+
+func (b *ChannelBank) isExprActiveLocked(s *channelSlot, slot uint32, visited *[64]uint32, nVisited *int) bool {
+	for i := 0; i < *nVisited; i++ {
+		if visited[i] == slot {
+			return false
+		}
+	}
+	if *nVisited >= len(visited) {
+		return false
+	}
+	visited[*nVisited] = slot
+	*nVisited++
+	for _, dep := range [3]ChannelID{s.exprArgA, s.exprArgB, s.exprArgT} {
+		if !dep.Valid() {
+			continue
+		}
+		ds, dSlot := b.resolve(dep)
+		if ds == nil {
+			continue
+		}
+		if ds.kind == ChanExpr {
+			if b.isExprActiveLocked(ds, dSlot, visited, nVisited) {
+				return true
+			}
+		} else if ds.active {
+			return true
+		}
+	}
+	return false
 }
 
 // HasPendingChanges reports whether any channel slot or expression mutated its value in the current step.
@@ -262,10 +310,13 @@ func (b *ChannelBank) SetNotifySettle(id ChannelID, enable bool) {
 		s.notifySettle = false
 		return
 	}
-	if !s.active {
+	if !b.isChannelActiveLocked(id) {
 		s.notifySettle = false
 		b.settledChannels = append(b.settledChannels, id)
 		return
+	}
+	if s.kind == ChanExpr {
+		s.active = true
 	}
 	s.notifySettle = true
 }
@@ -570,11 +621,7 @@ func (b *ChannelBank) SetExpr(id ChannelID, op ExprOp, argA, argB, argT ChannelI
 }
 
 func (b *ChannelBank) isOperandActiveLocked(id ChannelID) bool {
-	if !id.Valid() {
-		return false
-	}
-	opS, _ := b.resolve(id)
-	return opS != nil && opS.active
+	return b.isChannelActiveLocked(id)
 }
 
 func (b *ChannelBank) evalExprLocked(op ExprOp, argA, argB, argT ChannelID, valA, valB float32) float32 {
@@ -1148,6 +1195,8 @@ func (b *ChannelBank) recordXFKeyBoundsDamage(key uint64, bounds geom.RectF, xfG
 }
 
 func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid, forceAll bool) (mutated int, damage geom.RectF) {
+	b.directMutItems = b.directMutItems[:0]
+	b.directMutParams = b.directMutParams[:0]
 	for _, bindIdx := range b.directBinds {
 		if bindIdx >= len(meta.ChannelBinds) {
 			continue
@@ -1216,19 +1265,25 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 			b.DroppedStaleBinds++
 			continue
 		}
-		if !forceAll && !s.dirty {
+		interActive := b.hasActiveInteractiveOnDirectBindLocked(meta, &cb)
+		if !forceAll && !s.dirty && !interActive {
 			continue
 		}
 		val := s.value
 		switch cb.TargetKind {
 		case TargetParamColor:
-			col := mix4(cb.FromColor, cb.ToColor, val)
+			col := mixBindColor(&cb, val)
 			if pid := scene.ParamID(cb.TargetSlot); pid > 0 {
-				if int(pid) < len(work.Params) && work.Params[pid].Color != col {
-					work.Params[pid].Color = col
-					work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
-					mutated++
-					damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
+				if int(pid) < len(work.Params) {
+					if work.Params[pid].Color != col {
+						work.Params[pid].Color = col
+						work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
+						mutated++
+						damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
+					}
+					if interActive || s.dirty || forceAll {
+						b.directMutParams = append(b.directMutParams, uint32(pid))
+					}
 				}
 			} else if int(cb.ItemSlot) < len(work.Items) {
 				it := &work.Items[cb.ItemSlot]
@@ -1241,9 +1296,12 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 				} else if forceAll && syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot) {
 					b.emitItemPatch(work, cb.ItemSlot)
 				}
+				if interActive || s.dirty || forceAll {
+					b.directMutItems = append(b.directMutItems, cb.ItemSlot)
+				}
 			}
 		case TargetBorderColor:
-			col := mix4(cb.FromColor, cb.ToColor, val)
+			col := mixBindColor(&cb, val)
 			if int(cb.ItemSlot) < len(work.Items) {
 				it := &work.Items[cb.ItemSlot]
 				aux := scene.PackBorderAlpha(col[3])
@@ -1257,6 +1315,44 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 					damage = projectSceneDamage(work, grid, damage, bindItemXF(work, &cb), cb.Bounds)
 				} else if forceAll && syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot) {
 					b.emitItemPatch(work, cb.ItemSlot)
+				}
+				if interActive || s.dirty || forceAll {
+					b.directMutItems = append(b.directMutItems, cb.ItemSlot)
+				}
+			}
+		case TargetShaderUniform:
+			if cb.UniformSlot < 4 {
+				if int(cb.ItemSlot) < len(work.Items) {
+					it := &work.Items[cb.ItemSlot]
+					if it.Param[cb.UniformSlot] != val {
+						it.Param[cb.UniformSlot] = val
+						b.emitItemPatch(work, cb.ItemSlot)
+						mutated++
+						damage = projectItemDamage(work, grid, damage, cb.ItemSlot, cb.ParentXF, cb.Bounds)
+					}
+				}
+			} else if cb.UniformSlot < 12 {
+				if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) {
+					pe := &work.Params[pid]
+					changed := false
+					if cb.UniformSlot < 8 {
+						idx := cb.UniformSlot - 4
+						if pe.Color[idx] != val {
+							pe.Color[idx] = val
+							changed = true
+						}
+					} else {
+						idx := cb.UniformSlot - 8
+						if pe.Scalars[idx] != val {
+							pe.Scalars[idx] = val
+							changed = true
+						}
+					}
+					if changed {
+						work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
+						mutated++
+						damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
+					}
 				}
 			}
 		case TargetItemRadius:
@@ -1500,6 +1596,13 @@ func (b *ChannelBank) visitExpr(slot uint32) {
 		b.exprOrder = append(b.exprOrder, slot)
 	}
 	b.topoState[slot] = 2
+}
+
+func mixBindColor(cb *ChannelBind, t float32) [4]float32 {
+	if cb.MixOklab {
+		return scene.OklabPremulLerp(cb.FromColor, cb.ToColor, min(max(t, 0), 1))
+	}
+	return mix4(cb.FromColor, cb.ToColor, t)
 }
 
 func mix4(a, b [4]float32, t float32) [4]float32 {

@@ -2,6 +2,7 @@ package devtools
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,4 +135,101 @@ func TestControlsTabCtlActivityAnimatedHistoryAndFlash(t *testing.T) {
 		t.Fatalf("expected 0 history items after clear, got %d", got)
 	}
 	renderTestViewPass(t, view, "ctl-cleared")
+}
+
+func TestDevToolsWarningsBadgeAndSectionDisplay(t *testing.T) {
+	cli := &mockDevClient{
+		caps: ctl.Capabilities{LiveHost: true},
+		resp: map[string]any{
+			ctl.CmdWarnings: ctl.DevWarningsResult{
+				Total: 2,
+				Warnings: []ctl.DevDiagnostic{
+					{
+						Code:     "l2_anim_heavy_scope",
+						Severity: "warning",
+						Message:  "observed channel rebuilt root scope#1 (42 nodes, 120µs) during animation",
+						Hint:     "Use ui.Spring/Transition + Node.Bind() or Node.Animate for visuals; if Go-side layout/text/Draw is required, wrap only the dynamic leaf in a tiny ui.Scope.",
+						ScopeID:  1,
+						Callsite: "app/main.go:54",
+						Count:    1,
+					},
+					{
+						Code:     "frequent_root_rebuild",
+						Severity: "warning",
+						Message:  "root scope rebuilt 10 times in 150ms (42 nodes) without input or resize",
+						Hint:     "Isolate rapidly changing state inside a small ui.Scope, skip unchanged subtrees with ui.Memo, and drive visual animations with L1 channels.",
+						ScopeID:  1,
+						Callsite: "app/main.go:22",
+						Count:    1,
+					},
+				},
+			},
+			ctl.CmdAudit + " layout": ctl.AuditLayoutResult{NodeCount: 42},
+			ctl.CmdAudit + " idle":   ctl.AuditIdleResult{Idle: true},
+			ctl.CmdAudit + " parity": ctl.AuditParityResult{OK: true, Backend: "metal"},
+		},
+	}
+
+	st := NewStore(cli)
+	if err := st.RefreshForTabSync(TabPerf); err != nil {
+		t.Fatalf("RefreshForTabSync(TabPerf): %v", err)
+	}
+	warns, _, _ := st.StatusCounts()
+	if warns != 2 {
+		t.Fatalf("StatusCounts warnings = %d, want 2", warns)
+	}
+
+	sr, err := rt.NewOffscreenRenderer("software", 960, 640, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, ui.RootOpts{}).(*ui.Root)
+	defer view.Detach()
+
+	st.ActiveTab.Set(TabPerf)
+	renderTestViewPass(t, view, "perf-with-warnings")
+
+	snap := view.Dev().TreeSnapshot()
+	var sawHeaderBadge, sawPerfBadge bool
+	for _, n := range snap {
+		if n.TestID == "devtools-header-warn-badge" {
+			sawHeaderBadge = true
+		}
+		if n.TestID == "devtools-perf-warn-badge" {
+			sawPerfBadge = true
+		}
+	}
+	if !sawHeaderBadge || !sawPerfBadge {
+		t.Fatalf("expected header (%v) and perf (%v) warn badges in DevTools UI", sawHeaderBadge, sawPerfBadge)
+	}
+
+	st.JumpToWarnings("Pill")
+	if st.ActiveTab.Peek() != TabControls {
+		t.Fatalf("JumpToWarnings tab = %s, want %s", st.ActiveTab.Peek(), TabControls)
+	}
+	if jf := st.JumpFocus.Peek(); jf.TargetKey != "controls-warnings" {
+		t.Fatalf("JumpToWarnings TargetKey = %q, want controls-warnings", jf.TargetKey)
+	}
+	renderTestViewPass(t, view, "controls-warnings")
+
+	snap = view.Dev().TreeSnapshot()
+	var sawCode, sawCallsite, sawHint bool
+	for _, n := range snap {
+		if strings.Contains(n.Text, "l2_anim_heavy_scope") {
+			sawCode = true
+		}
+		if strings.Contains(n.Text, "app/main.go:54") {
+			sawCallsite = true
+		}
+		if strings.Contains(n.Text, "Node.Bind()") {
+			sawHint = true
+		}
+	}
+	if !sawCode || !sawCallsite || !sawHint {
+		t.Fatalf("renderDevWarningsSection missing details: code=%v callsite=%v hint=%v", sawCode, sawCallsite, sawHint)
+	}
 }

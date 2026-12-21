@@ -166,8 +166,8 @@ func EdgeDock(
 			var curW, curH float32
 			if measured {
 				ui.Key(c, "size", func() {
-					curW = ui.AnimateValue(c, natW, sizeSpring)
-					curH = ui.AnimateValue(c, natH, sizeSpring)
+					curW = ui.Spring(c, natW, sizeSpring).Observe(c)
+					curH = ui.Spring(c, natH, sizeSpring).Observe(c)
 				})
 				ctrl.lastShellW = curW
 				ctrl.lastShellH = curH

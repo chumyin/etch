@@ -13,7 +13,7 @@ func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {
 	surf := rt.NewSurface(nil, 400, 300, 1)
 	var samples []float32
 	v := newView(surf, func(c *Ctx) {
-		val := AnimateValue(c, 100, SpringBouncy().ForDIP(), 0)
+		val := Spring(c, 100, SpringBouncy().ForDIP(), 0).Observe(c)
 		samples = append(samples, val)
 		Box(c).Size(Px(100), Px(40))
 	}, RootOpts{DisableTasks: true})
@@ -32,7 +32,7 @@ func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {
 		}
 	}
 	if maxSeen <= 105 {
-		t.Fatalf("expected SpringBouncy AnimateFloat to overshoot > 105 without freezing at target crossing, maxSeen=%v", maxSeen)
+		t.Fatalf("expected SpringBouncy Observe to overshoot > 105 without freezing at target crossing, maxSeen=%v", maxSeen)
 	}
 	if last := samples[len(samples)-1]; last != 100 {
 		t.Fatalf("expected final settled value 100, got %v", last)

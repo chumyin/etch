@@ -205,7 +205,7 @@ func TestDrivenChanSettleRebuild(t *testing.T) {
 	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
 		builds++
 		// Underdamped spring that oscillates across target before settling.
-		lastVal = AnimateValue(c, target.Get(c), SpringSpec{Stiffness: 200, Damping: 12, Mass: 1})
+		lastVal = Spring(c, target.Get(c), SpringSpec{Stiffness: 200, Damping: 12, Mass: 1}).Observe(c)
 		Box(c).Size(Px(100), Px(50))
 	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -217,13 +217,20 @@ func TestDrivenChanSettleRebuild(t *testing.T) {
 		now += 16 * time.Millisecond
 	}
 	if math.Abs(float64(lastVal-100)) > 0.5 {
-		t.Fatalf("expected drivesScope spring to settle at 100, got %v (builds=%d)", lastVal, builds)
+		t.Fatalf("expected observed spring to settle at 100, got %v (builds=%d)", lastVal, builds)
 	}
-	v.drivenMu.Lock()
-	rem := len(v.drivenChans)
-	v.drivenMu.Unlock()
-	if rem != 0 {
-		t.Fatalf("expected settled drivenChans to be pruned, got %d remaining", rem)
+	settledBuilds := builds
+	for range 20 {
+		if rendered, _ := v.stepFrame(16*time.Millisecond, now); rendered {
+			t.Fatal("expected zero renders once observed spring settled")
+		}
+		now += 16 * time.Millisecond
+	}
+	if builds != settledBuilds {
+		t.Fatalf("expected zero rebuilds once observed spring settled, got %d -> %d", settledBuilds, builds)
+	}
+	if v.hasPendingDrivenUpdates() {
+		t.Fatal("expected zero pending driven updates once settled")
 	}
 }
 

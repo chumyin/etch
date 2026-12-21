@@ -77,6 +77,7 @@ type Hooks struct {
 	Xray           func() XrayBundle
 	Pixel          func(x, y float32) (ExplainPixelResult, error)
 	Jank           func(limit int) JankBundleResult
+	Warnings       func() DevWarningsResult
 }
 
 // Response is the single-line JSON envelope returned for every control command.
@@ -87,19 +88,22 @@ type Response struct {
 }
 
 type statusView struct {
-	Mask        uint32           `json:"mask"`
-	MaskNames   string           `json:"mask_names"`
-	Overlay     string           `json:"overlay"`
-	HasStorage  bool             `json:"has_storage"`
-	Epoch       uint64           `json:"epoch"`
-	Frames      uint64           `json:"frames"`
-	Wakeups     uint64           `json:"wakeups"`
-	RootRebuild uint64           `json:"root_rebuilds"`
-	JankCount   uint64           `json:"jank_count"`
-	Trigger     triggerView      `json:"trigger"`
-	Capture     captureView      `json:"capture"`
-	Runtime     *RuntimeInfo     `json:"runtime,omitempty"`
-	Telemetry   *RenderTelemetry `json:"telemetry,omitempty"`
+	Mask          uint32           `json:"mask"`
+	MaskNames     string           `json:"mask_names"`
+	Overlay       string           `json:"overlay"`
+	HasStorage    bool             `json:"has_storage"`
+	Epoch         uint64           `json:"epoch"`
+	Frames        uint64           `json:"frames"`
+	Wakeups       uint64           `json:"wakeups"`
+	RootRebuild   uint64           `json:"root_rebuilds"`
+	JankCount     uint64           `json:"jank_count"`
+	WarningsCount uint64           `json:"warnings_count"`
+	WarningCodes  []string         `json:"warning_codes,omitempty"`
+	TopWarning    string           `json:"top_warning,omitempty"`
+	Trigger       triggerView      `json:"trigger"`
+	Capture       captureView      `json:"capture"`
+	Runtime       *RuntimeInfo     `json:"runtime,omitempty"`
+	Telemetry     *RenderTelemetry `json:"telemetry,omitempty"`
 }
 
 type triggerView struct {
@@ -626,12 +630,12 @@ func (s *Server) execLineCore(cmd string, args []string, rest, trimmed string, d
 			}
 			return responseOK(s.buildXrayBundle())
 
-		case "summary":
-			sum := s.rec.Summary()
+		case CmdPerf, "summary":
+			out := s.buildPerfSummary()
 			if len(args) > 0 && strings.EqualFold(args[0], "reset") {
 				s.rec.Reset()
 			}
-			return responseOK(sum)
+			return responseOK(out)
 
 		case "buckets":
 			since, limit, err := parseSignedSinceLimitArgs(args, -1)
@@ -1070,10 +1074,58 @@ func (s *Server) handleStream(conn net.Conn, enc *jsontext.Encoder, args []strin
 	}
 }
 
+func (s *Server) lookupWarningsSummary() (count uint64, codes []string, top string) {
+	var res DevWarningsResult
+	switch {
+	case s.hooks.Warnings != nil:
+		res = s.hooks.Warnings()
+	case s.localCmds[CmdWarnings] != nil:
+		if v, err := s.localCmds[CmdWarnings](nil, ""); err == nil {
+			if wr, ok := v.(DevWarningsResult); ok {
+				res = wr
+			}
+		}
+	case !s.disableGlobals:
+		if wr, ok := LookupWarnings(); ok {
+			res = wr
+		}
+	}
+	count = max(res.Total, uint64(len(res.Warnings)))
+	if len(res.Warnings) == 0 {
+		return count, nil, ""
+	}
+	const maxTopCodes = 8
+	for _, w := range res.Warnings {
+		if w.Code != "" && !slices.Contains(codes, w.Code) && len(codes) < maxTopCodes {
+			codes = append(codes, w.Code)
+		}
+	}
+	first := res.Warnings[0]
+	if first.Callsite != "" {
+		top = fmt.Sprintf("%s (%s): %s", first.Code, first.Callsite, first.Message)
+	} else if first.Code != "" {
+		top = fmt.Sprintf("%s: %s", first.Code, first.Message)
+	} else {
+		top = first.Message
+	}
+	return count, codes, top
+}
+
+func (s *Server) buildPerfSummary() PerfSummaryResult {
+	wCount, wCodes, wTop := s.lookupWarningsSummary()
+	return PerfSummaryResult{
+		Summary:       s.rec.Summary(),
+		WarningsCount: wCount,
+		WarningCodes:  wCodes,
+		TopWarning:    wTop,
+	}
+}
+
 func (s *Server) buildStatus() statusView {
 	m := s.rec.Mask()
 	st, spec, hasInc := s.rec.TriggerStatus()
 	cAct, cCnt, cCap, cWrap := s.rec.CaptureStatus()
+	wCount, wCodes, wTop := s.lookupWarningsSummary()
 	var rtPtr *RuntimeInfo
 	if s.hooks.Info != nil {
 		ri := s.hooks.Info()
@@ -1085,15 +1137,18 @@ func (s *Server) buildStatus() statusView {
 		telPtr = &t
 	}
 	return statusView{
-		Mask:        uint32(m),
-		MaskNames:   formatMask(m),
-		Overlay:     overlayName(s.rec.Overlay()),
-		HasStorage:  s.rec.HasStorage(),
-		Epoch:       s.rec.Epoch(),
-		Frames:      s.rec.Frames(),
-		Wakeups:     s.rec.Wakeups(),
-		RootRebuild: s.rec.RootRebuilds(),
-		JankCount:   s.rec.JankCount(),
+		Mask:          uint32(m),
+		MaskNames:     formatMask(m),
+		Overlay:       overlayName(s.rec.Overlay()),
+		HasStorage:    s.rec.HasStorage(),
+		Epoch:         s.rec.Epoch(),
+		Frames:        s.rec.Frames(),
+		Wakeups:       s.rec.Wakeups(),
+		RootRebuild:   s.rec.RootRebuilds(),
+		JankCount:     s.rec.JankCount(),
+		WarningsCount: wCount,
+		WarningCodes:  wCodes,
+		TopWarning:    wTop,
 		Trigger: triggerView{
 			State:       st.String(),
 			Mask:        uint8(spec.Mask),
